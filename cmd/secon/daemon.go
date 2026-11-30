@@ -47,12 +47,22 @@ func runDaemon(args []string) error {
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
 	log.Printf("secon daemon starting (config %s, socket %s)", *cfgPath, *socket)
 
-	// 先にソケットを確保する。別のデーモンが動いていたら、接続を始める前にここで終わる
-	ln, err := api.Listen(*socket, group)
+	// macOS のソケット起動では launchd が待ち受けているソケットを受け取る。ソケットは launchd の
+	// ものなので終了時に消さない (消すと次の接続で起動できなくなる)
+	ln, err := service.ActivatedListener(service.SocketName)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(*socket)
+	activated := ln != nil
+	if activated {
+		log.Printf("started on demand by launchd")
+	} else {
+		// 先にソケットを確保する。別のデーモンが動いていたら、接続を始める前にここで終わる
+		if ln, err = api.Listen(*socket, group); err != nil {
+			return err
+		}
+		defer os.Remove(*socket)
+	}
 
 	nic.CleanupStale(log.Printf) // 前回の異常終了で残った DNS 設定など
 	m := engine.NewManager()
@@ -62,7 +72,7 @@ func runDaemon(args []string) error {
 
 	quit := make(chan struct{})
 	var once sync.Once
-	shutdown := func() { once.Do(func() { stopDaemon(quit) }) }
+	shutdown := func() { once.Do(func() { stopDaemon(quit, activated) }) }
 	srv := &api.Server{Manager: m, Store: store, Reload: store.reload, Shutdown: shutdown}
 	go func() {
 		if err := srv.Serve(ln); err != nil {
@@ -93,8 +103,10 @@ func runDaemon(args []string) error {
 
 // stopDaemon は API からの停止要求を処理する。launchd / systemd 管理下ならそちらに止めてもらい
 // (自分で終了すると KeepAlive / Restart で起動し直される)、そうでなければ quit を閉じて終了する。
-func stopDaemon(quit chan struct{}) {
-	if service.Managed() {
+// ソケット起動 (activated) なら KeepAlive が無いのでそのまま終了する。launchd に止めてもらう
+// (bootout) と登録ごと外れて、次の接続で起動されなくなる。
+func stopDaemon(quit chan struct{}, activated bool) {
+	if service.Managed() && !activated {
 		err := service.StopSelf(os.Geteuid() != 0)
 		if err == nil {
 			log.Printf("stop requested via API; asking the service manager to stop")

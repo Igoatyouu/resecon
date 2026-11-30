@@ -64,3 +64,6 @@ func writeFile(path, content string) error {
 	}
 	return os.WriteFile(path, []byte(content), 0o644)
 }
+
+// SocketName は macOS の plist の Sockets で制御ソケットに付ける名前 (launch_activate_socket に渡す)。
+const SocketName = "Listeners"

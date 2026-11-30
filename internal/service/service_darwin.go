@@ -144,9 +144,6 @@ func systemPlist(exe, config, log string, gid int) string {
 `, Label, e(exe), e(config), SocketName, api.SystemSocket, gid, 0o660, e(log), e(log))
 }
 
-// SocketName は plist の Sockets で制御ソケットに付ける名前 (launch_activate_socket に渡す)。
-const SocketName = "Listeners"
-
 // OnDemand は登録済みのシステムデーモンが、ソケットでの起動 (常駐しない) かを返す。
 func OnDemand() bool {
 	b, err := os.ReadFile(plistPath(false))
