@@ -204,6 +204,7 @@ commands:
 	"tray.manager":         {"Connection Manager…", "接続マネージャ…"},
 	"tray.quit":            {"Quit", "終了"},
 	"tray.quitKeep":        {"Quit (Keep Daemon)", "終了 (デーモンは継続)"},
+	"tray.quitKeepVPN":     {"Quit (Keep VPNs Connected)", "終了 (VPN は接続したまま)"},
 	"tray.quitAll":         {"Quit and Stop Daemon", "デーモンも止めて終了"},
 	"tray.daemonStart":     {"Start Daemon", "デーモンを起動"},
 	"tray.daemonStop":      {"Stop Daemon", "デーモンを停止"},

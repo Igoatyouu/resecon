@@ -17,6 +17,7 @@ import (
 	"github.com/mikuta0407/secon/internal/api"
 	"github.com/mikuta0407/secon/internal/engine"
 	"github.com/mikuta0407/secon/internal/i18n"
+	"github.com/mikuta0407/secon/internal/service"
 )
 
 // prefLanguage は表示言語の保存キー (値は auto / en / ja)。
@@ -268,7 +269,22 @@ func (g *gui) render() {
 	// Fyne は最後の項目が IsQuit でないと「Quit」を勝手に足すので、GUI だけの終了を最後に置く
 	quit := fyne.NewMenuItem(i18n.T("tray.quit"), g.app.Quit)
 	quit.IsQuit = true
-	if kind := g.daemonKind(); kind != daemonNone {
+	if g.daemonKind() == daemonSystem && service.OnDemand() {
+		// デーモンは launchd がソケットへの接続で起動する。終了 (Cmd+Q も) で VPN を切ってデーモンも止める
+		keep := fyne.NewMenuItem(i18n.T("tray.quitKeepVPN"), g.app.Quit)
+		keep.Disabled = g.daemonOp
+		quit.Action = func() {
+			// デーモンに届かなくても (既に止まっている等) GUI は終了する
+			g.runDaemonOp(true, func() error {
+				if err := g.shutdownDaemon(); err != nil {
+					log.Printf("stop daemon: %v", err)
+				}
+				return nil
+			})
+		}
+		quit.Disabled = g.daemonOp
+		items = append(items, fyne.NewMenuItemSeparator(), keep)
+	} else if kind := g.daemonKind(); kind != daemonNone {
 		running := g.daemonErr == nil
 		var toggle *fyne.MenuItem
 		switch {
