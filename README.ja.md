@@ -46,7 +46,7 @@ GUI を使わない場合は、手順 3 で `/etc/secon/config.toml` を編集�
 
 - macOS: `/Applications` の `secon.app`（Homebrew Cask で入ります）。Launchpad や Finder から開くと接続マネージャが開きます。起動中にもう一度開くと接続マネージャが前面に出ます
 - ログイン時に起動: トレイメニュー → **ログイン時に起動**（macOS は LaunchAgent、Linux は `~/.config/autostart`）。ログイン時はウィンドウを出さずトレイに常駐します
-- 終了: **終了** は GUI だけを閉じます（デーモンと接続は残ります）。トレイの **デーモンを停止** / **デーモンを起動** と **デーモンも止めて終了** でデーモンも操作できます。止めたデーモンは次回ログイン（システムデーモンは次回起動）時にまた動きます。システムデーモンの起動には管理者パスワードが要ります
+- 終了: macOS のシステムデーモンでは **終了**（Cmd+Q）ですべての VPN を切断してデーモンも止めます。**終了 (VPN は接続したまま)** は GUI だけを閉じます。それ以外では **終了** は GUI だけを閉じ、トレイの **デーモンを停止** / **デーモンを起動** と **デーモンも止めて終了** でデーモンも操作できます
 - Linux: ソースからビルドします（[開発](#開発)）。トレイの表示には StatusNotifierItem 対応のパネルが必要です（GNOME なら AppIndicator 拡張）。アプリ一覧に出すには `install -Dm644 packaging/linux/secon-gui.desktop ~/.local/share/applications/secon-gui.desktop` と `install -Dm644 packaging/linux/secon.png ~/.local/share/icons/hicolor/256x256/apps/secon.png`
 - 表示言語: OS の言語に合わせて英語 / 日本語。トレイの **Language / 言語** → 自動 / English / 日本語 で切り替えられます
 
@@ -108,6 +108,7 @@ datacenter    nic    disconnected  -               vpn.example.com:443
 | システムデーモン（推奨） | `sudo secon service install` | NIC・SOCKS |
 | ユーザデーモン | `secon service install --user` | SOCKS のみ |
 
+- macOS: システムデーモンは起動時には動きません。launchd がソケットで待ち受け、最初の接続（GUI の起動や `secon` コマンド）でデーモンを起動し、GUI の終了で止まります。常駐版から更新したら `sudo secon service install` をもう一度実行してください。
 - macOS: `admin` グループのユーザは `sudo` なしで `secon` を操作できます
 - Linux: `secon` → `sudo` → `wheel` のうち最初に存在するグループ。専用グループにする場合は `sudo groupadd secon && sudo usermod -aG secon $USER` のあと再ログイン
 - ログ: `/var/log/secon.log`（macOS）、`journalctl -u secon`（Linux）。macOS のユーザデーモンは `~/Library/Logs/secon.log`

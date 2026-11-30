@@ -46,7 +46,7 @@ Without the GUI, edit `/etc/secon/config.toml` in step 3 (see [Configuration](#c
 
 - macOS: `secon.app` in `/Applications` (installed by the Homebrew Cask). Open it from Launchpad or Finder; it opens the connection manager. Opening it again while it runs brings the connection manager back.
 - Start at login: tray menu → **Start at Login** (macOS: a LaunchAgent; Linux: `~/.config/autostart`). At login it stays in the tray without opening a window.
-- Quit: **Quit** closes only the GUI; the daemon and its connections keep running. The tray also has **Stop Daemon** / **Start Daemon** and **Quit and Stop Daemon**. A stopped daemon runs again at the next login (system daemon: next boot). Starting the system daemon asks for an administrator password.
+- Quit: with the system daemon on macOS, **Quit** (or Cmd+Q) disconnects every VPN and stops the daemon; **Quit (Keep VPNs Connected)** closes only the GUI. Elsewhere, **Quit** closes only the GUI and the tray has **Stop Daemon** / **Start Daemon** and **Quit and Stop Daemon**.
 - Linux: build it from source (see [Development](#development)). The tray needs a StatusNotifierItem host (on GNOME: the AppIndicator extension). To list it in the app menu: `install -Dm644 packaging/linux/secon-gui.desktop ~/.local/share/applications/secon-gui.desktop` and `install -Dm644 packaging/linux/secon.png ~/.local/share/icons/hicolor/256x256/apps/secon.png`.
 - Language: English or Japanese, chosen from the OS language. Change it from the tray menu: **Language / 言語** → Automatic / English / 日本語.
 
@@ -108,6 +108,7 @@ datacenter    nic    disconnected  -               vpn.example.com:443
 | System daemon (recommended) | `sudo secon service install` | NIC and SOCKS modes |
 | User daemon | `secon service install --user` | SOCKS mode only |
 
+- macOS: the system daemon does not run at boot. launchd listens on its socket and starts it on the first connection (opening the GUI or running a `secon` command); it stops when you quit the GUI. Re-run `sudo secon service install` after upgrading from an always-on install.
 - macOS: users in the `admin` group can run `secon` without `sudo`.
 - Linux: the first existing group of `secon`, `sudo`, `wheel`. To use a dedicated group: `sudo groupadd secon && sudo usermod -aG secon $USER`, then log in again.
 - Logs: `/var/log/secon.log` (macOS), `journalctl -u secon` (Linux). User daemon on macOS: `~/Library/Logs/secon.log`.
