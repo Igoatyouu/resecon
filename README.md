@@ -71,7 +71,7 @@ Tray menu → **Connection Manager…**.
 ### Create or edit a profile
 
 1. In the connection manager, click **New**, or select a profile and click **Properties**
-2. Fill in server (`host:port`), virtual hub, user name and password (empty password = anonymous)
+2. Fill in server (`host:port`), virtual hub, user name and password (empty password = anonymous; tick "RADIUS / NT domain authentication" for RADIUS or NT domain users)
 3. Choose the mode and the IP address source (**DHCP** or **Static**). Only the fields you need are shown
 4. Click **Save**. The daemon rewrites the config file and applies it immediately
 
@@ -123,6 +123,7 @@ server = "vpn.example.com:443"
 hub = "VPN"
 user = "alice"
 password = "secret"          # empty = anonymous
+# auth = "radius"            # RADIUS / NT domain user (password sent in plain text inside TLS)
 mode = "nic"                 # "nic" or "socks"
 auto_connect = true
 cert_sha256 = "0e84ded0..."  # pin a self-signed server certificate
@@ -171,7 +172,7 @@ It works in both NIC and SOCKS modes.
 
 ## Limitations
 
-- Authentication: password and anonymous only (no certificate or RADIUS authentication yet)
+- Authentication: password, RADIUS / NT domain (plain password) and anonymous (no certificate authentication yet)
 - One TCP connection per session; no UDP acceleration
 - IPv4 only
 - Tested against SoftEther VPN Server 5.01

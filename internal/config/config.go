@@ -44,6 +44,7 @@ type Profile struct {
 	// PasswordSet は API 専用 (ファイルには書かない)。GET ではパスワードを返さずこれを true にし、
 	// PUT で Password が空かつ true なら保存済みのパスワードを引き継ぐ
 	PasswordSet bool   `toml:"-" json:"password_set,omitempty"`
+	Auth        string `toml:"auth,omitempty" json:"auth,omitempty"` // "" (パスワード) | "radius"
 	Mode        string `toml:"mode,omitempty" json:"mode,omitempty"` // "socks" | "nic"
 	AutoConnect bool   `toml:"auto_connect,omitempty" json:"auto_connect,omitempty"`
 
@@ -225,6 +226,9 @@ func (p *Profile) Normalize() error {
 			return i18n.Errorf("cfg.invalidProxy", p.Proxy)
 		}
 	}
+	if p.Auth != "" && p.Auth != AuthRadius {
+		return i18n.Errorf("cfg.unknownAuth", p.Auth)
+	}
 	if p.Mode == ModeSocks && p.Socks.Listen == "" {
 		p.Socks.Listen = "127.0.0.1:1080"
 	}
@@ -281,3 +285,6 @@ func (p *Profile) ProxyURL() *url.URL {
 	u, _ := url.Parse(p.Proxy)
 	return u
 }
+
+// AuthRadius は RADIUS / NT ドメイン認証 (パスワードを TLS 内で平文送信)。
+const AuthRadius = "radius"

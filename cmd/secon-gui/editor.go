@@ -35,7 +35,7 @@ type profileEditor struct {
 	staticAddr, staticGW, staticDNS                *widget.Entry
 	socksListen, routes, dnsDomains, forwards      *widget.Entry
 	mode, addressing                               *widget.RadioGroup
-	autoConnect, insecure, defaultGW, dns          *widget.Check
+	autoConnect, insecure, defaultGW, dns, radius  *widget.Check
 
 	form               *fyne.Container
 	staticRows         []formRow
@@ -110,6 +110,7 @@ func (e *profileEditor) build() {
 	e.staticDNS = entry(i18n.T("ph.staticDNS"))
 	e.autoConnect = widget.NewCheck(i18n.T("chk.autoConnect"), nil)
 	e.insecure = widget.NewCheck(i18n.T("chk.insecure"), nil)
+	e.radius = widget.NewCheck(i18n.T("chk.radius"), nil)
 	e.socksListen = entry("127.0.0.1:1080")
 	e.defaultGW = widget.NewCheck(i18n.T("chk.defaultGW"), nil)
 	e.dns = widget.NewCheck(i18n.T("chk.dns"), nil)
@@ -135,6 +136,7 @@ func (e *profileEditor) build() {
 	row("field.hub", e.hub)
 	row("field.user", e.user)
 	row("field.password", e.password)
+	row("", e.radius)
 	row("field.mode", e.mode)
 	row("", e.autoConnect)
 	row("field.cert", e.cert)
@@ -317,6 +319,7 @@ func (e *profileEditor) fill(p config.Profile) {
 	e.hub.SetText(p.Hub)
 	e.user.SetText(p.User)
 	e.password.SetText(p.Password)
+	e.radius.SetChecked(p.Auth == config.AuthRadius)
 	e.mode.SetSelected(p.Mode)
 	e.autoConnect.SetChecked(p.AutoConnect)
 	e.cert.SetText(p.CertSHA256)
@@ -367,6 +370,9 @@ func (e *profileEditor) collect() (config.Profile, error) {
 			DNS:            e.dns.Checked,
 			DNSDomains:     splitList(e.dnsDomains.Text, ","),
 		},
+	}
+	if e.radius.Checked {
+		p.Auth = config.AuthRadius
 	}
 	if e.isStatic() {
 		p.Static = config.Static{
