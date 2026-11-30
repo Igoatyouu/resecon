@@ -245,7 +245,7 @@ func (n *Net) apply(l *l2.Lease) error {
 	if n.cfg.Static != nil {
 		n.cfg.Logf("static: address %s router %s dns %v", l.IP, l.Router, l.DNS)
 	} else {
-		n.cfg.Logf("dhcp: address %s router %s dns %v lease %s", l.IP, l.Router, l.DNS, l.LeaseTime)
+		n.cfg.Logf("dhcp: address %s router %s dns %v domains %v routes %v lease %s", l.IP, l.Router, l.DNS, l.Domains(), l.Routes, l.LeaseTime)
 	}
 	return nil
 }

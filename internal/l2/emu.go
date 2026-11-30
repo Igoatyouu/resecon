@@ -27,6 +27,7 @@ type Emulator struct {
 	mu      sync.Mutex
 	addr    netip.Prefix
 	gw      netip.Addr
+	routes  []Route // DHCP の経路 (経路ごとのゲートウェイ)
 	arp     map[netip.Addr]arpEntry
 	pending map[netip.Addr][][]byte
 	asked   map[netip.Addr]time.Time // ARP 要求を最後に送った時刻
@@ -54,6 +55,35 @@ func (e *Emulator) SetIPv4(addr netip.Prefix, gw netip.Addr) {
 	e.mu.Lock()
 	e.addr, e.gw = addr, gw
 	e.mu.Unlock()
+}
+
+// SetRoutes は DHCP で配られた経路を設定する。サブネット外の宛先は最長一致の経路の
+// ゲートウェイ (0.0.0.0 なら宛先そのもの) へ、どれにも一致しなければデフォルトゲートウェイへ送る。
+func (e *Emulator) SetRoutes(rs []Route) {
+	e.mu.Lock()
+	e.routes = append([]Route(nil), rs...)
+	e.mu.Unlock()
+}
+
+// nextHop は宛先 dst の次ホップ (無ければ無効値)。e.mu を持って呼ぶ。
+func (e *Emulator) nextHop(dst netip.Addr) netip.Addr {
+	if e.addr.Contains(dst) {
+		return dst
+	}
+	best := -1
+	var hop netip.Addr
+	for _, r := range e.routes {
+		if r.Dst.Contains(dst) && r.Dst.Bits() > best {
+			best, hop = r.Dst.Bits(), r.Gateway
+		}
+	}
+	switch {
+	case best < 0:
+		return e.gw
+	case hop.IsUnspecified():
+		return dst
+	}
+	return hop
 }
 
 // Out は VPN へ送るべきフレームのチャネル。
@@ -142,12 +172,9 @@ func (e *Emulator) ToVPN(pkt []byte) []byte {
 		return e.frame(net.HardwareAddr{0x01, 0x00, 0x5e, d[1] & 0x7f, d[2], d[3]}, pkt)
 	}
 
-	hop := dst
-	if !e.addr.Contains(dst) {
-		if !e.gw.IsValid() {
-			return nil
-		}
-		hop = e.gw
+	hop := e.nextHop(dst)
+	if !hop.IsValid() {
+		return nil
 	}
 	now := time.Now()
 	if ent, ok := e.arp[hop]; ok {

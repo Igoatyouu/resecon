@@ -101,3 +101,45 @@ func TestEmulatorPendingBounded(t *testing.T) {
 		t.Fatalf("pending destinations = %d, want <= %d", n, maxPendingIPs)
 	}
 }
+
+// DHCP の経路 (option 121) は経路ごとのゲートウェイを使う。サーバが router を配らない場合もある。
+func TestEmulatorPerRouteGateway(t *testing.T) {
+	me := net.HardwareAddr{0x5e, 0, 0, 0, 0, 1}
+	e := NewEmulator(me)
+	e.SetIPv4(netip.MustParsePrefix("192.168.101.188/24"), netip.Addr{}) // router なし
+	e.SetRoutes([]Route{
+		{Dst: netip.MustParsePrefix("192.168.122.0/24"), Gateway: netip.MustParseAddr("192.168.101.1")},
+		{Dst: netip.MustParsePrefix("192.168.122.128/25"), Gateway: netip.MustParseAddr("192.168.101.2")},
+		{Dst: netip.MustParsePrefix("172.16.0.0/16"), Gateway: netip.IPv4Unspecified()}, // 直接届く
+	})
+
+	arpTarget := func(dst string) []byte {
+		t.Helper()
+		if f := e.ToVPN(ipPacket("192.168.101.188", dst)); f != nil {
+			t.Fatalf("%s: expected pending", dst)
+		}
+		req := recv(t, e)
+		if binary.BigEndian.Uint16(req[12:14]) != EtherTypeARP {
+			t.Fatalf("%s: expected arp request", dst)
+		}
+		return req[38:42]
+	}
+	if got := arpTarget("192.168.122.13"); !bytes.Equal(got, []byte{192, 168, 101, 1}) {
+		t.Fatalf("192.168.122.13 via %v, want 192.168.101.1", got)
+	}
+	if got := arpTarget("192.168.122.200"); !bytes.Equal(got, []byte{192, 168, 101, 2}) {
+		t.Fatalf("longest prefix: via %v, want 192.168.101.2", got)
+	}
+	if got := arpTarget("172.16.3.4"); !bytes.Equal(got, []byte{172, 16, 3, 4}) {
+		t.Fatalf("on-link route: arp for %v, want the destination itself", got)
+	}
+	// 経路もデフォルトゲートウェイも無い宛先は捨てる
+	if f := e.ToVPN(ipPacket("192.168.101.188", "8.8.8.8")); f != nil {
+		t.Fatal("expected drop")
+	}
+	select {
+	case f := <-e.Out():
+		t.Fatalf("unexpected frame % x", f)
+	default:
+	}
+}

@@ -103,6 +103,13 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 			return fail(err)
 		}
 	}
+	// DHCP の経路も utun に向け、経路ごとのゲートウェイは L2 エミュレーションに渡す
+	u.setRoutes(s.PushedRoutes)
+	for _, r := range s.PushedRoutes {
+		if err := addRoute(r.Dst, "-interface", name); err != nil {
+			return fail(err)
+		}
+	}
 
 	if len(s.DNS) > 0 {
 		key := dnsKeyPrefix + name + "/DNS"

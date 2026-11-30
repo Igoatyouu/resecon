@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"regexp"
 	"strings"
+
+	"github.com/mikuta0407/secon/internal/l2"
 )
 
 // Device は Ethernet フレームを送受信する仮想 NIC。
@@ -23,6 +25,7 @@ type Settings struct {
 	Gateway        netip.Addr // VPN 側ゲートウェイ (DHCP の router)
 	MTU            int
 	Routes         []netip.Prefix // VPN 経由にする宛先
+	PushedRoutes   []l2.Route     // DHCP (option 121/249) で配られた経路。経路ごとのゲートウェイを使う
 	DefaultGateway bool           // VPN をデフォルトゲートウェイにする
 	Bypass         []netip.Addr   // DefaultGateway 時に元の経路で送る宛先 (VPN サーバとプロキシ)
 	DNS            []netip.Addr   // 空なら DNS を設定しない
