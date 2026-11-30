@@ -3,3 +3,4 @@
 /dist/
 *.pcap
 .DS_Store
+/bin/

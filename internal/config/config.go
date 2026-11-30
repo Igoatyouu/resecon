@@ -266,7 +266,7 @@ func Save(path string, c *Config) error {
 		return err
 	}
 	var b strings.Builder
-	b.WriteString("# secon 設定ファイル (secon が書き換えることがあります)\n\n")
+	b.WriteString("# secon config file (secon may rewrite it)\n\n")
 	if err := toml.NewEncoder(&b).Encode(c); err != nil {
 		return err
 	}

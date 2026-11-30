@@ -22,8 +22,8 @@ import (
 
 func runDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
-	cfgPath := fs.String("config", config.DefaultPath(), "設定ファイル")
-	socket := fs.String("socket", "", "制御ソケット (既定: 設定ファイルの api.socket か "+api.DefaultSocket()+")")
+	cfgPath := fs.String("config", config.DefaultPath(), "config file")
+	socket := fs.String("socket", "", "control socket (default: api.socket from the config file, or "+api.DefaultSocket()+")")
 	fs.Parse(args)
 
 	// 設定ファイルに誤りがあっても起動する (起動失敗→再起動を繰り返さないように)。

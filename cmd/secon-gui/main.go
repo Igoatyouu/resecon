@@ -20,9 +20,6 @@ import (
 	"github.com/mikuta0407/secon/internal/service"
 )
 
-// prefLanguage は表示言語の保存キー (値は auto / en / ja)。
-const prefLanguage = "language"
-
 const (
 	ctxSecond    = time.Second
 	pollInterval = 2 * time.Second // ウィンドウ表示中に送受信量などを更新する間隔
@@ -54,7 +51,6 @@ func main() {
 	openManager := flag.Bool("manager", false, "open the connection manager at startup")
 	editName := flag.String("edit", "", "open the properties of this profile at startup")
 	newProfile := flag.Bool("new", false, "open a new profile window at startup")
-	langFlag := flag.String("lang", "", "display language for this run: auto, en or ja (not saved)")
 	autostart := flag.Bool(autostartFlag[1:], false, "started at login: stay in the tray without opening a window")
 	flag.Parse()
 
@@ -69,10 +65,6 @@ func main() {
 
 	a := app.NewWithID("io.github.mikuta0407.secon")
 	a.Settings().SetTheme(newCompactTheme())
-	i18n.Set(i18n.Lang(a.Preferences().StringWithFallback(prefLanguage, string(i18n.Auto))))
-	if *langFlag != "" {
-		i18n.Set(i18n.Lang(*langFlag))
-	}
 	desk, ok := a.(desktop.App)
 	if !ok {
 		log.Fatal("system tray is not supported on this platform")
@@ -214,7 +206,7 @@ func (g *gui) notifyChanges(next []engine.Status) {
 // (作り直すと開いているメニューが閉じたりちらついたりする)。
 func (g *gui) traySignature() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%v|%v|%v|%v|", i18n.Current(), g.daemonErr, autostartEnabled(), g.daemonKind(), g.daemonOp)
+	fmt.Fprintf(&b, "%v|%v|%v|%v|", g.daemonErr, autostartEnabled(), g.daemonKind(), g.daemonOp)
 	if g.daemonErr == nil {
 		for _, s := range g.status {
 			fmt.Fprintf(&b, "%s/%s/%s/%s/%s/%v/%s;", s.Name, s.State, s.Mode, s.Address, s.Socks, s.Forwards, s.Error)
@@ -256,15 +248,12 @@ func (g *gui) render() {
 		items = append(items, it)
 	}
 
-	lang := fyne.NewMenuItem(i18n.T("tray.language"), nil)
-	lang.ChildMenu = g.languageMenu()
 	auto := fyne.NewMenuItem(i18n.T("tray.autostart"), g.toggleAutostart)
 	auto.Checked = autostartEnabled()
 	items = append(items,
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem(i18n.T("tray.manager"), g.openManager),
 		auto,
-		lang,
 	)
 	// Fyne は最後の項目が IsQuit でないと「Quit」を勝手に足すので、GUI だけの終了を最後に置く
 	quit := fyne.NewMenuItem(i18n.T("tray.quit"), g.app.Quit)
@@ -351,37 +340,6 @@ func (g *gui) toggleAutostart() {
 		g.app.SendNotification(fyne.NewNotification("secon", err.Error()))
 	}
 	g.render()
-}
-
-// languageMenu は表示言語の切り替えメニュー (自動 / English / 日本語)。
-func (g *gui) languageMenu() *fyne.Menu {
-	current := i18n.Lang(g.app.Preferences().StringWithFallback(prefLanguage, string(i18n.Auto)))
-	var items []*fyne.MenuItem
-	for _, l := range []struct {
-		lang i18n.Lang
-		key  string
-	}{{i18n.Auto, "lang.auto"}, {i18n.En, "lang.en"}, {i18n.Ja, "lang.ja"}} {
-		it := fyne.NewMenuItem(i18n.T(l.key), func() { g.setLanguage(l.lang) })
-		it.Checked = current == l.lang
-		items = append(items, it)
-	}
-	return fyne.NewMenu("", items...)
-}
-
-// setLanguage は表示言語を切り替えて保存し、開いているウィンドウを作り直す。
-func (g *gui) setLanguage(l i18n.Lang) {
-	g.app.Preferences().SetString(prefLanguage, string(l))
-	i18n.Set(l)
-	g.render()
-	if g.manager != nil {
-		g.manager.build()
-	}
-	for _, e := range g.editors {
-		e.rebuild()
-	}
-	for _, e := range g.newEditor {
-		e.rebuild()
-	}
 }
 
 func (g *gui) connect(name string) {

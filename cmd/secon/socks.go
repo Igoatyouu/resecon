@@ -25,9 +25,9 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 func runSocks(args []string) error {
 	fs := flag.NewFlagSet("debug socks", flag.ExitOnError)
 	cf := addConnFlags(fs)
-	listen := fs.String("listen", "127.0.0.1:1080", "SOCKS5 の待ち受けアドレス (空なら無効)")
+	listen := fs.String("listen", "127.0.0.1:1080", "SOCKS5 listen address (empty = disabled)")
 	var fwds multiFlag
-	fs.Var(&fwds, "forward", "ポートフォワード listen=target (複数可)")
+	fs.Var(&fwds, "forward", "port forward listen=target (repeatable)")
 	fs.Parse(args)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
