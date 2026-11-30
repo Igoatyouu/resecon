@@ -13,3 +13,4 @@ func Start(user bool) error               { return errUnsupported }
 func Managed() bool                       { return false }
 func StopSelf(user bool) error            { return errUnsupported }
 func StartSystem(prompt string) error     { return errUnsupported }
+func OnDemand() bool                      { return false }

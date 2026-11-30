@@ -17,8 +17,8 @@ func runService(args []string) error {
 		return errors.New("usage: secon service install|uninstall [--user] [-config path]")
 	}
 	fs := flag.NewFlagSet("service "+args[0], flag.ExitOnError)
-	user := fs.Bool("user", false, "ユーザ単位で登録する (SOCKS モードのみ・root 不要)")
-	cfgPath := fs.String("config", config.DefaultPath(), "デーモンに渡す設定ファイル")
+	user := fs.Bool("user", false, "register for the current user (SOCKS mode only, no root)")
+	cfgPath := fs.String("config", config.DefaultPath(), "config file passed to the daemon")
 	fs.Parse(args[1:])
 
 	exe, err := service.Executable()

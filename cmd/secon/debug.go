@@ -42,13 +42,13 @@ type connFlags struct {
 
 func addConnFlags(fs *flag.FlagSet) *connFlags {
 	return &connFlags{
-		server:   fs.String("server", "", "VPN サーバ host:port"),
-		hub:      fs.String("hub", "VPN", "仮想 HUB 名"),
-		user:     fs.String("user", "", "ユーザ名"),
-		pass:     fs.String("pass", "", "パスワード (空なら匿名認証)"),
-		proxy:    fs.String("proxy", "", "HTTP プロキシ URL"),
-		insecure: fs.Bool("insecure", false, "サーバ証明書を検証しない"),
-		radius:   fs.Bool("radius", false, "RADIUS / NT ドメイン認証 (平文パスワード)"),
+		server:   fs.String("server", "", "VPN server host:port"),
+		hub:      fs.String("hub", "VPN", "virtual hub name"),
+		user:     fs.String("user", "", "user name"),
+		pass:     fs.String("pass", "", "password (empty = anonymous)"),
+		proxy:    fs.String("proxy", "", "HTTP proxy URL"),
+		insecure: fs.Bool("insecure", false, "do not verify the server certificate"),
+		radius:   fs.Bool("radius", false, "RADIUS / NT domain authentication (plain password)"),
 	}
 }
 
@@ -91,9 +91,9 @@ func (cf *connFlags) connect(ctx context.Context) (*proto.Session, error) {
 func runDump(args []string) error {
 	fs := flag.NewFlagSet("debug dump", flag.ExitOnError)
 	cf := addConnFlags(fs)
-	pcapPath := fs.String("pcap", "", "受信フレームを書き出す pcap ファイル")
-	dur := fs.Duration("duration", 10*time.Second, "受信する時間")
-	arp := fs.String("arp", "", "送信確認用に ARP 要求を出す IPv4 アドレス")
+	pcapPath := fs.String("pcap", "", "pcap file to write received frames to")
+	dur := fs.Duration("duration", 10*time.Second, "how long to receive")
+	arp := fs.String("arp", "", "IPv4 address to send an ARP request to (checks sending)")
 	fs.Parse(args)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)

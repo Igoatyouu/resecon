@@ -114,7 +114,7 @@ jobs:
             def install
               bin.install "secon"
               bin.install "secon-gui" if OS.mac?
-              doc.install "LICENSE", "NOTICE", "README.md", "README.ja.md"
+              doc.install "LICENSE", "NOTICE", "README.md"
             end
 
             def caveats

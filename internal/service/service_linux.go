@@ -117,3 +117,6 @@ func StartSystem(prompt string) error {
 	}
 	return nil
 }
+
+// OnDemand は macOS のソケット起動用。Linux では常に false。
+func OnDemand() bool { return false }

@@ -2,13 +2,17 @@ package service
 
 import (
 	"fmt"
+	"html"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/mikuta0407/secon/internal/api"
 )
 
 func plistPath(user bool) string {
@@ -66,7 +70,9 @@ func Install(o Options) (string, error) {
 	if err := checkRoot(o.User); err != nil {
 		return "", err
 	}
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+	var plist string
+	if o.User {
+		plist = fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -85,6 +91,13 @@ func Install(o Options) (string, error) {
 </dict>
 </plist>
 `, Label, o.Executable, o.Config, logPath(o.User), logPath(o.User))
+	} else {
+		gid := 0
+		if g, err := user.LookupGroup("admin"); err == nil {
+			gid, _ = strconv.Atoi(g.Gid)
+		}
+		plist = systemPlist(o.Executable, o.Config, logPath(false), gid)
+	}
 	path := plistPath(o.User)
 	bootout(o.User) // 登録済みなら一旦外す
 	if err := writeFile(path, plist); err != nil {
@@ -94,6 +107,47 @@ func Install(o Options) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// systemPlist はシステムデーモンの plist。常駐させず、launchd が制御ソケットを待ち受けて
+// 最初の接続 (GUI の起動や secon コマンド) でデーモンを起動する。API で停止されたデーモンは
+// そのまま終了し (KeepAlive なし)、次の接続でまた起動される。
+// ソケットは root:gid、0660 (SockPathMode は 10 進数で書く)。
+func systemPlist(exe, config, log string, gid int) string {
+	e := html.EscapeString
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>%s</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>%s</string>
+		<string>daemon</string>
+		<string>-config</string>
+		<string>%s</string>
+	</array>
+	<key>Sockets</key>
+	<dict>
+		<key>%s</key>
+		<dict>
+			<key>SockPathName</key><string>%s</string>
+			<key>SockPathOwner</key><integer>0</integer>
+			<key>SockPathGroup</key><integer>%d</integer>
+			<key>SockPathMode</key><integer>%d</integer>
+		</dict>
+	</dict>
+	<key>StandardOutPath</key><string>%s</string>
+	<key>StandardErrorPath</key><string>%s</string>
+</dict>
+</plist>
+`, Label, e(exe), e(config), SocketName, api.SystemSocket, gid, 0o660, e(log), e(log))
+}
+
+// OnDemand は登録済みのシステムデーモンが、ソケットでの起動 (常駐しない) かを返す。
+func OnDemand() bool {
+	b, err := os.ReadFile(plistPath(false))
+	return err == nil && strings.Contains(string(b), "<key>Sockets</key>")
 }
 
 // Uninstall は launchd から外して停止する。

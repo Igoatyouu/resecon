@@ -92,6 +92,10 @@ func (g *gui) shutdownDaemon() error {
 	if err != nil {
 		return err
 	}
+	if g.daemonKind() == daemonSystem && service.OnDemand() {
+		// ソケットは launchd が持ち続ける。繋がるかを確かめるとデーモンがまた起動してしまう
+		return nil
+	}
 	for i := 0; i < 75; i++ {
 		if !reachable(g.client.Socket) {
 			return nil
