@@ -96,8 +96,8 @@ HTTP レスポンス (§3.2 の形) のボディが PACK。
 | 名前 | 型 | 本家の値 |
 |---|---|---|
 | `client_str` | STR | `"SoftEther VPN Client Developer Edition"` (src/GlobalConst.h:CEDAR_CLIENT_STR)。**"server" / "bridge" を含めるとブリッジ扱いになる** (大小無視の部分一致) |
-| `client_ver` | INT | 502 (= MAJOR*100+MINOR) |
-| `client_build` | INT | 5187 (CMakeLists.txt:BUILD_NUMBER 既定。5180 未満は非推奨と警告あり) |
+| `client_ver` | INT | 442 (= MAJOR*100+MINOR。公式安定版クライアント 4.42 と同じ) |
+| `client_build` | INT | 9798 (公式安定版 4.42 と同じ。5.x の 5187 などは 4.x の番号より小さく、HUB の ClientMinimumRequiredBuild や NoSavePassword / AutoDisconnect ポリシー時の build 6560 未満チェックで ERR_VERSION_INVALID (87) になる。5180 未満は非推奨と警告あり) |
 | `hello` | STR | client_str と同じ (サーバはこちらでクライアント名を上書き。無ければ "Unknown") |
 | `version` / `build` | INT | client_ver / client_build と同じ |
 | `protocol` | INT | 0 (TCP)。サーバは無視して常に TCP 扱い (GetProtocolFromPack) |
