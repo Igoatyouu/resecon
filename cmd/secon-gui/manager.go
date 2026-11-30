@@ -210,9 +210,11 @@ func newTableCell(m *managerWindow) *tableCell {
 
 func (c *tableCell) Tapped(*fyne.PointEvent) { c.m.selectRow(c.row) }
 
+// DoubleTapped は接続を切り替える (未接続なら接続、接続中・接続処理中なら切断)。
+// プロパティは右クリックのメニューかツールバーから開く。
 func (c *tableCell) DoubleTapped(*fyne.PointEvent) {
 	c.m.selectRow(c.row)
-	c.m.g.openEditor(c.m.selected)
+	c.m.toggleSelected()
 }
 
 func (c *tableCell) TappedSecondary(e *fyne.PointEvent) {
@@ -223,6 +225,19 @@ func (c *tableCell) TappedSecondary(e *fyne.PointEvent) {
 func (m *managerWindow) selectRow(row int) {
 	if row >= 0 && row < len(m.status) {
 		m.table.Select(widget.TableCellID{Row: row, Col: 0})
+	}
+}
+
+// toggleSelected は選択中の接続設定を接続、接続中なら切断する。
+func (m *managerWindow) toggleSelected() {
+	s := findStatus(m.status, m.selected)
+	if s == nil {
+		return
+	}
+	if isActive(s.State) {
+		m.g.disconnect(s.Name)
+	} else {
+		m.g.connect(s.Name)
 	}
 }
 
