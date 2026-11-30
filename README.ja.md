@@ -123,6 +123,7 @@ server = "vpn.example.com:443"
 hub = "VPN"
 user = "alice"
 password = "secret"          # 空なら匿名認証
+# auth = "radius"            # RADIUS / NT ドメインのユーザ (パスワードを TLS 内で平文送信)
 mode = "nic"                 # "nic" または "socks"
 auto_connect = true
 cert_sha256 = "0e84ded0..."  # 自己署名のサーバ証明書をピン留め
@@ -171,7 +172,7 @@ NIC・SOCKS どちらのモードでも使えます。
 
 ## 制限事項
 
-- 認証はパスワードと匿名のみ（証明書認証・RADIUS は未対応）
+- 認証はパスワード・RADIUS / NT ドメイン（平文パスワード）・匿名に対応（証明書認証は未対応）
 - セッションあたり TCP 1 本。UDP 高速化なし
 - IPv4 のみ
 - 動作確認したサーバは SoftEther VPN Server 5.01

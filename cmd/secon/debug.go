@@ -37,7 +37,7 @@ func runDebug(args []string) error {
 // connFlags は接続に関する共通フラグ。
 type connFlags struct {
 	server, hub, user, pass, proxy *string
-	insecure                       *bool
+	insecure, radius               *bool
 }
 
 func addConnFlags(fs *flag.FlagSet) *connFlags {
@@ -48,6 +48,7 @@ func addConnFlags(fs *flag.FlagSet) *connFlags {
 		pass:     fs.String("pass", "", "パスワード (空なら匿名認証)"),
 		proxy:    fs.String("proxy", "", "HTTP プロキシ URL"),
 		insecure: fs.Bool("insecure", false, "サーバ証明書を検証しない"),
+		radius:   fs.Bool("radius", false, "RADIUS / NT ドメイン認証 (平文パスワード)"),
 	}
 }
 
@@ -66,9 +67,12 @@ func (cf *connFlags) connect(ctx context.Context) (*proto.Session, error) {
 	}
 	log.Printf("TLS connected: %s (cert sha256=%s)", conn.RemoteAddr(), transport.CertFingerprint(conn.ConnectionState()))
 
-	login := proto.LoginConfig{Hub: *cf.hub, Username: *cf.user, Password: *cf.pass, AuthType: proto.AuthPassword}
-	if *cf.pass == "" {
+	pass := *cf.pass
+	login := proto.LoginConfig{Hub: *cf.hub, Username: *cf.user, Password: pass, AuthType: proto.AuthPassword}
+	if pass == "" {
 		login.AuthType = proto.AuthAnonymous
+	} else if *cf.radius {
+		login.AuthType = proto.AuthPlainPassword
 	}
 	sess, hello, err := proto.Handshake(conn, login)
 	if err != nil {

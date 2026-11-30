@@ -1,6 +1,6 @@
 # SoftEther VPN クライアントプロトコル仕様メモ (Go 互換実装用)
 
-対象: パスワード認証 (authtype=1) / 匿名認証 (authtype=0)、TCP 1 本、UDP 加速なし、圧縮なし、HTTP CONNECT プロキシ経由あり。
+対象: パスワード認証 (authtype=1) / 平文パスワード認証 (authtype=2, RADIUS / NT ドメイン) / 匿名認証 (authtype=0)、TCP 1 本、UDP 加速なし、圧縮なし、HTTP CONNECT プロキシ経由あり。
 根拠ソース: SoftEtherVPN 本家 master (commit 40120e1, 2026-10-01)。`src/` 以下の相対パスで `ファイル:関数` を示す。
 「推測」と書いた箇所以外はソースから直接確認した。
 
@@ -82,6 +82,7 @@ HTTP レスポンス (§3.2 の形) のボディが PACK。
 | `username` | STR | ユーザ名 (匿名でも必須。無い→`ERR_PROTOCOL_ERROR`) |
 | `authtype` | INT | 0=匿名, 1=パスワード (2=平文パスワード: RADIUS/NT ドメインユーザ用) |
 | `secure_password` | DATA 20 | authtype=1 のとき必須。§4 参照。サイズ違い→認証失敗 |
+| `plain_password` | STR | authtype=2 のとき必須。パスワードをそのまま送る (TLS 内なので経路上は暗号化される)。サーバが RADIUS / NT ドメインに問い合わせる (Cedar/Protocol.c:PackLoginWithPlainPassword) |
 
 **実質必須** (省略すると INT 0 として扱われ、挙動が変わる):
 | 名前 | 型 | 推奨値 | 省略時 |

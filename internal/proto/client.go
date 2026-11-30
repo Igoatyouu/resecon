@@ -15,8 +15,9 @@ import (
 
 // 認証方式 (authtype)
 const (
-	AuthAnonymous = 0
-	AuthPassword  = 1
+	AuthAnonymous     = 0
+	AuthPassword      = 1
+	AuthPlainPassword = 2 // RADIUS / NT ドメイン: パスワードを TLS 内で平文送信
 )
 
 const (
@@ -149,6 +150,9 @@ func loginPack(cfg LoginConfig, random []byte) *Pack {
 	if cfg.AuthType == AuthPassword {
 		sp := SecurePassword(HashPassword(cfg.Username, cfg.Password), random)
 		p.AddData("secure_password", sp[:])
+	}
+	if cfg.AuthType == AuthPlainPassword {
+		p.AddStr("plain_password", cfg.Password)
 	}
 	// use_encrypt=0 だと TLS を外れて平文になるので必ず 1。TCP 1 本で使うため qos/half は 0
 	p.AddInt("use_encrypt", 1)

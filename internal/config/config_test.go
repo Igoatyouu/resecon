@@ -48,6 +48,7 @@ func TestValidateErrors(t *testing.T) {
 		{Name: "x", Server: "s", Hub: "h", User: "u", Mode: "bogus"},
 		{Name: "x", Server: "s", Hub: "h", User: "u", NIC: NIC{Routes: []string{"10.0.0.0"}}},
 		{Name: "x", Server: "s", Hub: "h", User: "u", Proxy: "socks5://p:1"},
+		{Name: "x", Server: "s", Hub: "h", User: "u", Auth: "bogus"},
 	} {
 		if err := p.Normalize(); err == nil {
 			t.Errorf("expected error for %+v", p)
