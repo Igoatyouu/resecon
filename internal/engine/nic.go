@@ -92,7 +92,7 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 	r.dialer.Store(&dialerBox{&net.Dialer{}})
 	defer r.dialer.Store(nil)
 	r.connected(sess, dev.Name(), lease.IP.String(), addrString(lease.Router), addrStrings(lease.DNS))
-	r.logf("nic %s: %s gw %s routes %v default_gateway=%v", dev.Name(), lease.IP, lease.Router, settings.Routes, settings.DefaultGateway)
+	r.logf("nic %s: %s gw %s routes %v dhcp routes %v dns %v %v default_gateway=%v", dev.Name(), lease.IP, lease.Router, settings.Routes, settings.PushedRoutes, settings.DNS, settings.DNSDomains, settings.DefaultGateway)
 
 	for {
 		if lease.Renewable() {
@@ -138,9 +138,7 @@ func staticLease(s config.Static) *l2.Lease {
 // bypassAddrs は default_gateway 時に元の経路で送る宛先。接続先 (直結ならサーバ、プロキシ経由なら
 // プロキシ) に加え、プロキシ経由なら VPN サーバ自体も含める (ローカルのプロキシが VPN 内を通らないように)。
 func bypassAddrs(ctx context.Context, p config.Profile, remote net.Addr) []netip.Addr {
-	if !p.NIC.DefaultGateway {
-		return nil
-	}
+	// default_gateway でなくても、DHCP の経路が VPN サーバを含まないかの判定に使う
 	var out []netip.Addr
 	add := func(a netip.Addr) {
 		a = a.Unmap()
@@ -179,12 +177,32 @@ func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr) nic.Setting
 	for _, r := range p.NIC.Routes {
 		s.Routes = append(s.Routes, netip.MustParsePrefix(r).Masked())
 	}
-	if p.NIC.DNS {
+	// サーバが配る経路はそのまま使う (公式クライアントの OS の DHCP クライアントと同じ)。
+	// デフォルト経路は default_gateway に任せ、VPN サーバ・プロキシ自身を含む経路は張らない (ループになる)
+pushed:
+	for _, r := range l.Routes {
+		if r.Dst.Bits() == 0 {
+			continue
+		}
+		for _, b := range bypass {
+			if r.Dst.Contains(b) {
+				continue pushed
+			}
+		}
+		s.PushedRoutes = append(s.PushedRoutes, r)
+	}
+	switch {
+	case p.NIC.DNS:
 		s.DNS = l.DNS
 		s.DNSDomains = p.NIC.DNSDomains
-		if len(s.DNSDomains) == 0 && l.Domain != "" {
-			s.DNSDomains = []string{l.Domain}
+		if len(s.DNSDomains) == 0 {
+			s.DNSDomains = l.Domains()
 		}
+	case !p.NIC.DefaultGateway && len(l.DNS) > 0 && len(l.Domains()) > 0:
+		// DHCP がドメインを配っているなら、そのドメインだけ VPN 側 DNS で引く。
+		// ドメインが無いときにすべての名前解決を奪うのは nic.dns を明示したときだけ
+		s.DNS = l.DNS
+		s.DNSDomains = l.Domains()
 	}
 	return s
 }

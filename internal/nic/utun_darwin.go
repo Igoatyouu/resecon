@@ -134,3 +134,5 @@ func (u *utun) Close() error {
 }
 
 func (u *utun) setIPv4(addr netip.Prefix, gw netip.Addr) { u.emu.SetIPv4(addr, gw) }
+
+func (u *utun) setRoutes(rs []l2.Route) { u.emu.SetRoutes(rs) }

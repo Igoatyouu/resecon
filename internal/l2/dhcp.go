@@ -19,11 +19,37 @@ type Lease struct {
 	Router    netip.Addr
 	DNS       []netip.Addr
 	Domain    string     // ドメイン名 (option 15)
+	Search    []string   // ドメイン検索リスト (option 119)
+	Routes    []Route    // サーバが配る経路 (option 121、無ければ 249)
 	Server    netip.Addr // DHCP サーバ ID
 	MTU       int        // 0 なら指定なし
 	LeaseTime time.Duration
 	Acquired  time.Time
 }
+
+// Route は DHCP で配られた経路 (RFC 3442)。Gateway が 0.0.0.0 ならサブネット上に直接届く。
+type Route struct {
+	Dst     netip.Prefix
+	Gateway netip.Addr
+}
+
+func (r Route) String() string { return r.Dst.String() + " via " + r.Gateway.String() }
+
+// Domains は option 15 と 119 のドメインを重複なしで返す (option 15 が先)。
+func (l *Lease) Domains() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, d := range append([]string{l.Domain}, l.Search...) {
+		if d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// optionMSClasslessRoute は Microsoft の classless static route (option 121 と同じ形式)。
+const optionMSClasslessRoute = 249
 
 // RenewAt は T1 (リース時間の 1/2) の時刻。
 func (l *Lease) RenewAt() time.Time { return l.Acquired.Add(l.LeaseTime / 2) }
@@ -135,7 +161,9 @@ func (c *DHCPClient) modifiers() []dhcpv4.Modifier {
 		dhcpv4.WithHwAddr(c.mac),
 		dhcpv4.WithBroadcast(true),
 		dhcpv4.WithRequestedOptions(dhcpv4.OptionSubnetMask, dhcpv4.OptionRouter,
-			dhcpv4.OptionDomainNameServer, dhcpv4.OptionInterfaceMTU, dhcpv4.OptionDomainName),
+			dhcpv4.OptionDomainNameServer, dhcpv4.OptionInterfaceMTU, dhcpv4.OptionDomainName,
+			dhcpv4.OptionDNSDomainSearchList, dhcpv4.OptionClasslessStaticRoute,
+			dhcpv4.GenericOptionCode(optionMSClasslessRoute)),
 		dhcpv4.WithOption(dhcpv4.OptClientIdentifier(append([]byte{1}, c.mac...))),
 	}
 	if c.hostname != "" {
@@ -223,6 +251,36 @@ func leaseFromAck(ack *dhcpv4.DHCPv4) (*Lease, error) {
 		l.MTU = int(mtu)
 	}
 	l.Domain = ack.DomainName()
+	if ds := ack.DomainSearch(); ds != nil {
+		l.Search = ds.Labels
+	}
+	l.Routes = classlessRoutes(ack)
 	l.LeaseTime = ack.IPAddressLeaseTime(time.Hour)
 	return l, nil
+}
+
+// classlessRoutes は option 121 (無ければ 249) の経路を返す。壊れた option は無視する。
+func classlessRoutes(ack *dhcpv4.DHCPv4) []Route {
+	raw := ack.Options.Get(dhcpv4.OptionClasslessStaticRoute)
+	if raw == nil {
+		raw = ack.Options.Get(dhcpv4.GenericOptionCode(optionMSClasslessRoute))
+	}
+	if raw == nil {
+		return nil
+	}
+	var rs dhcpv4.Routes
+	if err := rs.FromBytes(raw); err != nil {
+		return nil
+	}
+	var out []Route
+	for _, r := range rs {
+		dst, ok := netip.AddrFromSlice(r.Dest.IP.To4())
+		gw, ok2 := netip.AddrFromSlice(r.Router.To4())
+		if !ok || !ok2 {
+			continue
+		}
+		bits, _ := r.Dest.Mask.Size()
+		out = append(out, Route{Dst: netip.PrefixFrom(dst, bits).Masked(), Gateway: gw})
+	}
+	return out
 }

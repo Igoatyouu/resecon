@@ -100,6 +100,15 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 			return fail(err)
 		}
 	}
+	for _, pr := range s.PushedRoutes {
+		r := &netlink.Route{Dst: ipNet(pr.Dst), LinkIndex: link.Attrs().Index}
+		if !pr.Gateway.IsUnspecified() && viaGateway(s.Address, pr.Dst) {
+			r.Gw = pr.Gateway.AsSlice()
+		}
+		if err := addRoute(r); err != nil {
+			return fail(err)
+		}
+	}
 
 	if len(s.DNS) > 0 {
 		if err := setDNS(dev.Name(), s.DNS, s.DNSDomains, s.DefaultGateway); err != nil {
