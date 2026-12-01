@@ -15,6 +15,8 @@ resecon is a fork of [secon](https://github.com/mikuta0407/secon) by mikuta0407.
 4. Connect: double-click the profile, click **Connect**, or run `resecon connect <profile>`
 5. Check: `resecon status <profile>` shows the IP address, gateway and traffic
 
+On macOS the `resecon` command lives inside the app. To type just `resecon` in a terminal: `sudo mkdir -p /usr/local/bin && sudo ln -sf /Applications/resecon.app/Contents/MacOS/resecon /usr/local/bin/resecon`
+
 Without the GUI, edit `/etc/resecon/config.toml` in step 3 (see [Configuration](#configuration)) and run `resecon reload`.
 
 ## Features
@@ -45,6 +47,21 @@ Without the GUI, edit `/etc/resecon/config.toml` in step 3 (see [Configuration](
 - Linux: build it from source (see [Development](#development)). The tray needs a StatusNotifierItem host (on GNOME: the AppIndicator extension). To list it in the app menu: `install -Dm644 packaging/linux/resecon-gui.desktop ~/.local/share/applications/resecon-gui.desktop` and `install -Dm644 packaging/linux/resecon.png ~/.local/share/icons/hicolor/256x256/apps/resecon.png`.
 
 ![Tray menu](docs/images/en/tray.png)
+
+### Updates
+
+On macOS, resecon checks GitHub for a new release when it starts and then once a day. When there is one, it offers it in the connection manager (or with a notification if it was started at login); nothing is downloaded until you click **Install and Restart**. **Later** asks again at the next start, **Skip This Version** stops asking about that version. Tray menu → **Check for Updates…** checks now; untick **Check for Updates Automatically** to stop the checks.
+
+Installing an update:
+
+1. downloads the macOS zip of the latest release from GitHub and checks it against the SHA-256 that GitHub publishes for it
+2. checks the new app (bundle id, version, intact code signature)
+3. asks for your administrator password, replaces the app, and registers the daemon again so it runs the new version (`resecon service install`). Your VPNs disconnect for a moment; profiles are kept
+4. starts the new version
+
+The only server involved is GitHub (`api.github.com` and the release download), which sees your IP address and the app version. Pre-releases (`-rc` tags) are never offered. On Linux, the check only links to the release page.
+
+Updating by hand works too: quit resecon, replace `/Applications/resecon.app` with the new one, run `sudo /Applications/resecon.app/Contents/MacOS/resecon service install`.
 
 ### Connect or disconnect
 
@@ -100,7 +117,7 @@ datacenter    nic    disconnected  -               vpn.example.com:443
 | System daemon (recommended) | `sudo resecon service install` | NIC and SOCKS modes |
 | User daemon | `resecon service install --user` | SOCKS mode only |
 
-- The system daemon runs as root, so `service install` copies `resecon` to a root-owned path (macOS: `/Library/PrivilegedHelperTools/io.github.igoatyouu.resecon`, Linux: `/usr/local/libexec/resecon/resecon`) and registers that copy, never the binary in `/Applications` or Homebrew, which your user account can overwrite. **Re-run `sudo resecon service install` after every upgrade** so the daemon picks up the new version. `service uninstall` removes the copy.
+- The system daemon runs as root, so `service install` copies `resecon` to a root-owned path (macOS: `/Library/PrivilegedHelperTools/io.github.igoatyouu.resecon`, Linux: `/usr/local/libexec/resecon/resecon`) and registers that copy, never the binary in `/Applications` or Homebrew, which your user account can overwrite. The in-app update does this for you; after updating by hand, **re-run `sudo resecon service install`** so the daemon picks up the new version. `service uninstall` removes the copy.
 - macOS: the system daemon does not run at boot. launchd listens on its socket and starts it on the first connection (opening the GUI or running a `resecon` command); it stops when you quit the GUI. Re-run `sudo resecon service install` after upgrading from an always-on install.
 - macOS: users in the `admin` group can run `resecon` without `sudo`.
 - Linux: the first existing group of `resecon`, `sudo`, `wheel`. To use a dedicated group: `sudo groupadd resecon && sudo usermod -aG resecon $USER`, then log in again.

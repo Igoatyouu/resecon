@@ -18,6 +18,7 @@ import (
 	"github.com/Igoatyouu/resecon/internal/engine"
 	"github.com/Igoatyouu/resecon/internal/i18n"
 	"github.com/Igoatyouu/resecon/internal/service"
+	"github.com/Igoatyouu/resecon/internal/update"
 )
 
 const (
@@ -45,6 +46,11 @@ type gui struct {
 	editors   map[string]*profileEditor // 接続設定名 → 開いているプロパティウィンドウ (新規は含まない)
 	newEditor []*profileEditor
 	poll      chan struct{}
+
+	update         *update.Release // newer release found on GitHub (nil if none)
+	updating       bool            // downloading or installing it
+	updateOffered  string          // version already offered in this session (offered once)
+	offerOnManager bool            // offer it when the connection manager opens next
 }
 
 func main() {
@@ -89,6 +95,7 @@ func main() {
 	g.render()
 	go g.watch()
 	go g.pollLoop()
+	go g.updateLoop()
 	// 手で起動したら (Launchpad・Finder・ターミナル) 接続マネージャを開く。ログイン時の自動起動ではトレイだけ
 	if *openManager || (!*autostart && *editName == "" && !*newProfile) {
 		g.openManager()
@@ -207,7 +214,10 @@ func (g *gui) notifyChanges(next []engine.Status) {
 // (作り直すと開いているメニューが閉じたりちらついたりする)。
 func (g *gui) traySignature() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%v|%v|%v|%v|", g.daemonErr, autostartEnabled(), g.daemonKind(), g.daemonOp)
+	fmt.Fprintf(&b, "%v|%v|%v|%v|%v|%v|", g.daemonErr, autostartEnabled(), g.daemonKind(), g.daemonOp, g.autoCheckEnabled(), g.updating)
+	if g.update != nil {
+		b.WriteString(g.update.Version)
+	}
 	if g.daemonErr == nil {
 		for _, s := range g.status {
 			fmt.Fprintf(&b, "%s/%s/%s/%s/%s/%v/%s;", s.Name, s.State, s.Mode, s.Address, s.Socks, s.Forwards, s.Error)
@@ -251,11 +261,22 @@ func (g *gui) render() {
 
 	auto := fyne.NewMenuItem(i18n.T("tray.autostart"), g.toggleAutostart)
 	auto.Checked = autostartEnabled()
+	autoCheck := fyne.NewMenuItem(i18n.T("tray.autoUpdate"), g.toggleAutoCheck)
+	autoCheck.Checked = g.autoCheckEnabled()
+	checkNow := fyne.NewMenuItem(i18n.T("tray.checkUpdates"), func() { go g.checkUpdate(true) })
+	checkNow.Disabled = g.updating
 	items = append(items,
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem(i18n.T("tray.manager"), g.openManager),
 		auto,
+		fyne.NewMenuItemSeparator(),
 	)
+	if g.update != nil {
+		up := fyne.NewMenuItem(i18n.T("tray.updateAvailable", g.update.Version), g.showUpdate)
+		up.Disabled = g.updating
+		items = append(items, up)
+	}
+	items = append(items, checkNow, autoCheck)
 	// Fyne は最後の項目が IsQuit でないと「Quit」を勝手に足すので、GUI だけの終了を最後に置く
 	quit := fyne.NewMenuItem(i18n.T("tray.quit"), g.app.Quit)
 	quit.IsQuit = true
@@ -423,6 +444,13 @@ func (g *gui) closeEditor(e *profileEditor) {
 }
 
 func (g *gui) openManager() {
+	g.showManagerWindow()
+	if g.offerOnManager {
+		g.showUpdate()
+	}
+}
+
+func (g *gui) showManagerWindow() {
 	if g.manager == nil {
 		g.manager = newManagerWindow(g)
 		g.manager.updateStatus(g.status)

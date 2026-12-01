@@ -66,7 +66,7 @@ jobs:
           fi
           CGO_ENABLED=$cgo go build -trimpath -ldflags "-s -w -X main.version=${tag#v}" -o out/resecon ./cmd/resecon
           if [ "${{ matrix.gui }}" = "true" ]; then
-            CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o out/resecon-gui ./cmd/resecon-gui
+            CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=${tag#v}" -o out/resecon-gui ./cmd/resecon-gui
             # Launchpad から起動できる resecon.app
             packaging/macos/build-app.sh out/resecon-gui out/resecon "${tag#v}" out
           fi
@@ -80,8 +80,15 @@ jobs:
           tag="${{ github.event.inputs.tag || github.ref_name }}"
           asset="resecon-${tag}-${{ matrix.name }}.zip"
           cp LICENSE NOTICE README.md out/
+          # macOS: only the app (it holds resecon and resecon-gui; the in-app updater installs it).
+          # Linux: the resecon binary to put in PATH.
+          if [ "${{ matrix.gui }}" = "true" ]; then
+            files="resecon.app LICENSE NOTICE README.md"
+          else
+            files="resecon LICENSE NOTICE README.md"
+          fi
           # -y keeps symlinks, -X drops extra attributes; Unix permissions (executable bits) are kept
-          (cd out && zip -r -y -X "../$asset" .)
+          (cd out && zip -r -y -X "../$asset" $files)
           unzip -l "$asset"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
 
