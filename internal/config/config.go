@@ -14,7 +14,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 
-	"github.com/mikuta0407/secon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/i18n"
 )
 
 const (
@@ -122,6 +122,10 @@ func (s Static) validate() error {
 
 var domainRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$`)
 
+// ValidDomain reports whether d is a plain DNS name (letters, digits, '-' and '.').
+// Domains are passed to scutil (macOS) and resolvectl (Linux) as root, so anything else is refused.
+func ValidDomain(d string) bool { return len(d) <= 253 && domainRe.MatchString(d) }
+
 // Redacted はパスワードを伏せた写し (API で返す用)。
 func (p Profile) Redacted() Profile {
 	if p.Password != "" {
@@ -146,15 +150,21 @@ func (p *Profile) KeepPasswords(old *Profile) {
 }
 
 // DefaultPath は既定の設定ファイルパス。
-func DefaultPath() string {
+func DefaultPath() string { return defaultPath("resecon") }
+
+// LegacyPath is where secon, the project resecon was forked from, kept the same config file.
+// 'resecon service install' copies it to DefaultPath when DefaultPath does not exist yet.
+func LegacyPath() string { return defaultPath("secon") }
+
+func defaultPath(name string) string {
 	if os.Geteuid() == 0 {
-		return "/etc/secon/config.toml"
+		return filepath.Join("/etc", name, "config.toml")
 	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		dir = filepath.Join(os.Getenv("HOME"), ".config")
 	}
-	return filepath.Join(dir, "secon", "config.toml")
+	return filepath.Join(dir, name, "config.toml")
 }
 
 // Load は設定ファイルを読み、既定値を補って検証する。ファイルが無ければ空の設定を返す。
@@ -242,7 +252,7 @@ func (p *Profile) Normalize() error {
 	}
 	for _, d := range p.NIC.DNSDomains {
 		// macOS では scutil に、Linux では resolvectl に渡すので、ホスト名の文字以外は受け付けない
-		if !domainRe.MatchString(d) {
+		if !ValidDomain(d) {
 			return i18n.Errorf("cfg.invalidDNSDomain", d)
 		}
 	}
@@ -266,7 +276,7 @@ func Save(path string, c *Config) error {
 		return err
 	}
 	var b strings.Builder
-	b.WriteString("# secon config file (secon may rewrite it)\n\n")
+	b.WriteString("# resecon config file (resecon may rewrite it)\n\n")
 	if err := toml.NewEncoder(&b).Encode(c); err != nil {
 		return err
 	}

@@ -2,7 +2,7 @@
 # client-mac (Tart, cirruslabs イメージ: admin/admin) に SSH 鍵を登録する。
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
-[ -f "$MAC_SSH_KEY" ] || ssh-keygen -q -t ed25519 -N "" -f "$MAC_SSH_KEY" -C secon-dev
+[ -f "$MAC_SSH_KEY" ] || ssh-keygen -q -t ed25519 -N "" -f "$MAC_SSH_KEY" -C resecon-dev
 ASKPASS=$STATE_DIR/askpass.sh
 printf '#!/bin/sh\necho admin\n' >"$ASKPASS"
 chmod +x "$ASKPASS"

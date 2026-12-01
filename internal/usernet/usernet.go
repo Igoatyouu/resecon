@@ -27,7 +27,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/transport/tcp"
 	"gvisor.dev/gvisor/pkg/tcpip/transport/udp"
 
-	"github.com/mikuta0407/secon/internal/l2"
+	"github.com/Igoatyouu/resecon/internal/l2"
 )
 
 const (

@@ -1,8 +1,8 @@
 #!/bin/bash
 # client-linux でユーザ権限のデーモン + CLI (SOCKS モード) を試す。
-# 使い方: daemon-socks.sh <secon バイナリ> <VPN 接続先 host:port>
+# 使い方: daemon-socks.sh <resecon バイナリ> <VPN 接続先 host:port>
 source "$(dirname "$0")/lib.sh"
-SECON=$1 SERVER=$2
+RESECON=$1 SERVER=$2
 CFG=$(mktemp -d)/config.toml
 cat >"$CFG" <<EOF
 [[profile]]
@@ -27,17 +27,17 @@ password = "nope"
 insecure_skip_verify = true
 socks = { listen = "127.0.0.1:1081" }
 EOF
-export SECON_SOCKET=$(dirname "$CFG")/secon.sock
-(timeout 100 "$SECON" daemon -config "$CFG" -socket "$SECON_SOCKET" >"$(dirname "$CFG")/daemon.log" 2>&1) &
+export RESECON_SOCKET=$(dirname "$CFG")/resecon.sock
+(timeout 100 "$RESECON" daemon -config "$CFG" -socket "$RESECON_SOCKET" >"$(dirname "$CFG")/daemon.log" 2>&1) &
 DPID=$!
 sleep 1
-echo "== status"; "$SECON" status
-echo "== connect lab"; "$SECON" connect lab
-echo "== connect badpass"; "$SECON" connect badpass
-echo "== status"; "$SECON" status
-echo "== detail"; "$SECON" status lab
+echo "== status"; "$RESECON" status
+echo "== connect lab"; "$RESECON" connect lab
+echo "== connect badpass"; "$RESECON" connect badpass
+echo "== status"; "$RESECON" status
+echo "== detail"; "$RESECON" status lab
 echo "== use"; curl -s -x socks5h://127.0.0.1:1080 http://target.vpn.test/; timeout 3 nc 127.0.0.1 2222 </dev/null | head -1
-echo "== disconnect"; "$SECON" disconnect lab; "$SECON" disconnect badpass; "$SECON" status
+echo "== disconnect"; "$RESECON" disconnect lab; "$RESECON" disconnect badpass; "$RESECON" status
 curl -s --max-time 3 -x socks5h://127.0.0.1:1080 http://target.vpn.test/ || echo "(socks closed as expected)"
-pkill -TERM -f "$SECON daemon -config"; wait $DPID
+pkill -TERM -f "$RESECON daemon -config"; wait $DPID
 echo "== daemon log"; cat "$(dirname "$CFG")/daemon.log"

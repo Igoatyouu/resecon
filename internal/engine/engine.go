@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/config"
 )
 
 // State は接続状態。

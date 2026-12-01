@@ -1,28 +1,28 @@
-# secon
+# resecon
 
 A SoftEther VPN compatible client for macOS and Linux, written in Go.
 Connect as a virtual NIC, or keep everything inside the app and expose it as a SOCKS5 proxy.
 
-This is a fork of [mikuta0407/secon](https://github.com/mikuta0407/secon). It adds RADIUS / NT domain authentication, applies the routes and DNS domains pushed by the hub, announces a recent client build, and on macOS starts the daemon only while you use it. Releases: [github.com/Igoatyouu/secon/releases](https://github.com/Igoatyouu/secon/releases).
+resecon is a fork of [secon](https://github.com/mikuta0407/secon) by mikuta0407. It adds RADIUS / NT domain authentication, applies the routes and DNS domains pushed by the hub, announces a recent client build, and on macOS starts the daemon only while you use it. Releases: [github.com/Igoatyouu/resecon/releases](https://github.com/Igoatyouu/resecon/releases).
 
 ![Connection manager](docs/images/en/manager.png)
 
 ## Quick start (about 5 minutes)
 
-1. Install (macOS, Apple Silicon): download `secon-<version>-macos-arm64.tar.gz` from the [releases](https://github.com/Igoatyouu/secon/releases), extract it and move `secon.app` to `/Applications`. The app is ad-hoc signed, not notarized: the first time, right-click it and choose **Open** (or run `xattr -dr com.apple.quarantine /Applications/secon.app`). Linux: extract the `linux-amd64` / `linux-arm64` archive and put `secon` in your `PATH`.
-2. Register the daemon: `sudo /Applications/secon.app/Contents/MacOS/secon service install` (Linux: `sudo secon service install`)
-3. Add a profile: open **secon** from Launchpad (Linux: run `secon-gui`), click **New** in the connection manager. For a RADIUS or NT domain account, tick **RADIUS / NT domain authentication**
-4. Connect: double-click the profile, click **Connect**, or run `secon connect <profile>`
-5. Check: `secon status <profile>` shows the IP address, gateway and traffic
+1. Install (macOS, Apple Silicon): download `resecon-<version>-macos-arm64.tar.gz` from the [releases](https://github.com/Igoatyouu/resecon/releases), extract it and move `resecon.app` to `/Applications`. The app is ad-hoc signed, not notarized: the first time, right-click it and choose **Open** (or run `xattr -dr com.apple.quarantine /Applications/resecon.app`). Linux: extract the `linux-amd64` / `linux-arm64` archive and put `resecon` in your `PATH`.
+2. Register the daemon: `sudo /Applications/resecon.app/Contents/MacOS/resecon service install` (Linux: `sudo resecon service install`)
+3. Add a profile: open **resecon** from Launchpad (Linux: run `resecon-gui`), click **New** in the connection manager. For a RADIUS or NT domain account, tick **RADIUS / NT domain authentication**
+4. Connect: double-click the profile, click **Connect**, or run `resecon connect <profile>`
+5. Check: `resecon status <profile>` shows the IP address, gateway and traffic
 
-Without the GUI, edit `/etc/secon/config.toml` in step 3 (see [Configuration](#configuration)) and run `secon reload`.
+Without the GUI, edit `/etc/resecon/config.toml` in step 3 (see [Configuration](#configuration)) and run `resecon reload`.
 
 ## Features
 
 | Feature | What it does |
 |---|---|
 | NIC mode | Creates a virtual NIC (Linux: TAP, macOS: utun). Gets an address by DHCP or uses a static one. Works like a normal L2 VPN (tested with SSH, HTTP, SMB) |
-| SOCKS5 mode | No virtual NIC, no root. The TCP/IP stack runs inside secon and listens as a SOCKS5 proxy |
+| SOCKS5 mode | No virtual NIC, no root. The TCP/IP stack runs inside resecon and listens as a SOCKS5 proxy |
 | Port forwarding | Listens on a local port and forwards to a host behind the VPN. Works in both modes (for apps without SOCKS support, such as RDP clients) |
 | Routing | Applies the routes (DHCP options 121 / 249) and DNS domains (options 15 / 119) pushed by the hub, adds your own static routes, and optionally makes the VPN the default gateway |
 | HTTP proxy | Connects to the VPN server through an HTTP proxy (`CONNECT`) |
@@ -37,12 +37,12 @@ Without the GUI, edit `/etc/secon/config.toml` in step 3 (see [Configuration](#c
 
 ## GUI
 
-`secon-gui` lives in the menu bar (macOS) or the system tray (Linux). It only talks to the daemon, so start the daemon first (`sudo secon service install`).
+`resecon-gui` lives in the menu bar (macOS) or the system tray (Linux). It only talks to the daemon, so start the daemon first (`sudo resecon service install`).
 
-- macOS: `secon.app` in `/Applications`. Open it from Launchpad or Finder; it opens the connection manager. Opening it again while it runs brings the connection manager back.
+- macOS: `resecon.app` in `/Applications`. Open it from Launchpad or Finder; it opens the connection manager. Opening it again while it runs brings the connection manager back.
 - Start at login: tray menu → **Start at Login** (macOS: a LaunchAgent; Linux: `~/.config/autostart`). At login it stays in the tray without opening a window.
 - Quit: with the system daemon on macOS, **Quit** (or Cmd+Q) disconnects every VPN and stops the daemon; **Quit (Keep VPNs Connected)** closes only the GUI. Elsewhere, **Quit** closes only the GUI and the tray has **Stop Daemon** / **Start Daemon** and **Quit and Stop Daemon**.
-- Linux: build it from source (see [Development](#development)). The tray needs a StatusNotifierItem host (on GNOME: the AppIndicator extension). To list it in the app menu: `install -Dm644 packaging/linux/secon-gui.desktop ~/.local/share/applications/secon-gui.desktop` and `install -Dm644 packaging/linux/secon.png ~/.local/share/icons/hicolor/256x256/apps/secon.png`.
+- Linux: build it from source (see [Development](#development)). The tray needs a StatusNotifierItem host (on GNOME: the AppIndicator extension). To list it in the app menu: `install -Dm644 packaging/linux/resecon-gui.desktop ~/.local/share/applications/resecon-gui.desktop` and `install -Dm644 packaging/linux/resecon.png ~/.local/share/icons/hicolor/256x256/apps/resecon.png`.
 
 ![Tray menu](docs/images/en/tray.png)
 
@@ -77,16 +77,16 @@ The properties window of an existing profile also has a Connect/Disconnect butto
 
 | Command | What it does |
 |---|---|
-| `secon status [profile]` | List profiles, or show details of one (address, gateway, DNS, traffic) |
-| `secon connect <profile>` | Connect and wait until connected (60 s timeout) |
-| `secon disconnect <profile>` | Disconnect |
-| `secon reload` | Re-read the config file (same as `SIGHUP`) |
-| `secon service install` / `uninstall` | Register / remove the daemon (launchd or systemd) |
+| `resecon status [profile]` | List profiles, or show details of one (address, gateway, DNS, traffic) |
+| `resecon connect <profile>` | Connect and wait until connected (60 s timeout) |
+| `resecon disconnect <profile>` | Disconnect |
+| `resecon reload` | Re-read the config file (same as `SIGHUP`) |
+| `resecon service install` / `uninstall` | Register / remove the daemon (launchd or systemd) |
 
-Other commands: `secon version`, `secon daemon` (run in the foreground), `secon debug dump|socks` (connect without the daemon, for troubleshooting).
+Other commands: `resecon version`, `resecon daemon` (run in the foreground), `resecon debug dump|socks` (connect without the daemon, for troubleshooting).
 
 ```console
-$ secon status
+$ resecon status
 NAME          MODE   STATE         ADDRESS         SERVER
 office        nic    connected     10.99.0.137/24  vpn.example.com:443
 office-socks  socks  connected     10.99.0.190/24  vpn.example.com:443
@@ -97,17 +97,22 @@ datacenter    nic    disconnected  -               vpn.example.com:443
 
 | How you install | Command | Can use |
 |---|---|---|
-| System daemon (recommended) | `sudo secon service install` | NIC and SOCKS modes |
-| User daemon | `secon service install --user` | SOCKS mode only |
+| System daemon (recommended) | `sudo resecon service install` | NIC and SOCKS modes |
+| User daemon | `resecon service install --user` | SOCKS mode only |
 
-- macOS: the system daemon does not run at boot. launchd listens on its socket and starts it on the first connection (opening the GUI or running a `secon` command); it stops when you quit the GUI. Re-run `sudo secon service install` after upgrading from an always-on install.
-- macOS: users in the `admin` group can run `secon` without `sudo`.
-- Linux: the first existing group of `secon`, `sudo`, `wheel`. To use a dedicated group: `sudo groupadd secon && sudo usermod -aG secon $USER`, then log in again.
-- Logs: `/var/log/secon.log` (macOS), `journalctl -u secon` (Linux). User daemon on macOS: `~/Library/Logs/secon.log`.
+- The system daemon runs as root, so `service install` copies `resecon` to a root-owned path (macOS: `/Library/PrivilegedHelperTools/io.github.igoatyouu.resecon`, Linux: `/usr/local/libexec/resecon/resecon`) and registers that copy, never the binary in `/Applications` or Homebrew, which your user account can overwrite. **Re-run `sudo resecon service install` after every upgrade** so the daemon picks up the new version. `service uninstall` removes the copy.
+- macOS: the system daemon does not run at boot. launchd listens on its socket and starts it on the first connection (opening the GUI or running a `resecon` command); it stops when you quit the GUI. Re-run `sudo resecon service install` after upgrading from an always-on install.
+- macOS: users in the `admin` group can run `resecon` without `sudo`.
+- Linux: the first existing group of `resecon`, `sudo`, `wheel`. To use a dedicated group: `sudo groupadd resecon && sudo usermod -aG resecon $USER`, then log in again.
+- Logs: `/var/log/resecon.log` (macOS), `journalctl -u resecon` (Linux). User daemon on macOS: `~/Library/Logs/resecon.log`.
+
+### Moving from secon
+
+Install resecon, then run `sudo /Applications/resecon.app/Contents/MacOS/resecon service install` (Linux: `sudo resecon service install`). It stops and removes the secon daemon, copies your profiles from `/etc/secon/config.toml` to `/etc/resecon/config.toml` if the new file does not exist yet, and registers the resecon daemon. Opening the resecon GUI replaces secon's Start at Login entry. You can then delete `/Applications/secon.app` and `/etc/secon`.
 
 ## Configuration
 
-`/etc/secon/config.toml` for the system daemon. The user daemon uses `~/.config/secon/config.toml` (Linux) or `~/Library/Application Support/secon/config.toml` (macOS). `secon service install` creates a commented sample.
+`/etc/resecon/config.toml` for the system daemon. The user daemon uses `~/.config/resecon/config.toml` (Linux) or `~/Library/Application Support/resecon/config.toml` (macOS). `resecon service install` creates a commented sample.
 
 ```toml
 [[profile]]
@@ -153,7 +158,7 @@ It works in both NIC and SOCKS modes.
 ### Server certificate
 
 1. Default: verified against the OS trust store
-2. Self-signed: run `secon debug dump -server vpn.example.com:443 -insecure -duration 1s`, copy the `cert sha256=` value into `cert_sha256` (an authentication error after that line is expected)
+2. Self-signed: run `resecon debug dump -server vpn.example.com:443 -insecure -duration 1s`, copy the `cert sha256=` value into `cert_sha256` (an authentication error after that line is expected)
 3. `insecure_skip_verify = true` disables verification (testing only)
 
 ### Routes and the default gateway (NIC mode)
@@ -161,6 +166,7 @@ It works in both NIC and SOCKS modes.
 - The VPN subnet (from DHCP or `static.address`) is reachable without any setting.
 - `routes`: networks behind the VPN router. They go to the gateway (DHCP router or `static.gateway`); everything else uses your normal connection.
 - `default_gateway = true`: all traffic goes through the VPN. The route to the VPN server itself stays on the original gateway.
+- Routes pushed by DHCP are applied only if they are /8 or narrower: a hub (or another client on it answering DHCP) cannot take all your traffic with 0.0.0.0/1 + 128.0.0.0/1. Use `default_gateway` for that. Pushed DNS domains that are not plain host names are ignored.
 - Routes and DNS settings are removed on disconnect.
 
 ## Limitations
@@ -172,9 +178,9 @@ It works in both NIC and SOCKS modes.
 
 ## Uninstall
 
-1. `sudo secon service uninstall` (macOS: `sudo /Applications/secon.app/Contents/MacOS/secon service uninstall`)
-2. macOS: quit secon and delete `/Applications/secon.app`; also delete `~/Library/LaunchAgents/io.github.mikuta0407.secon-gui.plist` if you enabled Start at Login. Linux: delete the `secon` binary
-3. Optional: `sudo rm -r /etc/secon` (profiles and passwords)
+1. `sudo resecon service uninstall` (macOS: `sudo /Applications/resecon.app/Contents/MacOS/resecon service uninstall`)
+2. macOS: quit resecon and delete `/Applications/resecon.app`; also delete `~/Library/LaunchAgents/io.github.igoatyouu.resecon-gui.plist` if you enabled Start at Login. Linux: delete the `resecon` binary
+3. Optional: `sudo rm -r /etc/resecon` (profiles and passwords)
 
 ## Development
 
@@ -182,10 +188,12 @@ It works in both NIC and SOCKS modes.
 - `docs/PROTOCOL.md`: SoftEther protocol notes
 - `dev/README.md`: VM-based test environment (Lima + Tart)
 
-Build: `go build ./cmd/secon` (on macOS with cgo, for the launchd socket; elsewhere pure Go) and `go build ./cmd/secon-gui` (needs cgo; on Linux also X11/OpenGL headers). macOS app bundle: `packaging/macos/build-app.sh secon-gui secon <version> <outdir>`.
+Build: `go build ./cmd/resecon` (on macOS with cgo, for the launchd socket; elsewhere pure Go) and `go build ./cmd/resecon-gui` (needs cgo; on Linux also X11/OpenGL headers). macOS app bundle: `packaging/macos/build-app.sh resecon-gui resecon <version> <outdir>`.
 
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-secon is an independent implementation of the SoftEther VPN protocol and contains no SoftEther VPN source code. It is not affiliated with the SoftEther VPN Project.
+resecon is based on [secon](https://github.com/mikuta0407/secon), copyright 2026 mikuta0407, under the same license.
+
+resecon is an independent implementation of the SoftEther VPN protocol and contains no SoftEther VPN source code. It is not affiliated with the SoftEther VPN Project.

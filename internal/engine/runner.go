@@ -10,11 +10,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/forward"
-	"github.com/mikuta0407/secon/internal/proto"
-	"github.com/mikuta0407/secon/internal/socks5"
-	"github.com/mikuta0407/secon/internal/transport"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/forward"
+	"github.com/Igoatyouu/resecon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/socks5"
+	"github.com/Igoatyouu/resecon/internal/transport"
 )
 
 const (

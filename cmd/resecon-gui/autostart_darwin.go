@@ -8,11 +8,17 @@ import (
 	"strings"
 )
 
-const autostartLabel = "io.github.mikuta0407.secon-gui"
+const autostartLabel = "io.github.igoatyouu.resecon-gui"
 
 func autostartPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Library", "LaunchAgents", autostartLabel+".plist")
+}
+
+// legacyAutostartPath is the login item of secon (see migrateAutostart).
+func legacyAutostartPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Library", "LaunchAgents", "io.github.mikuta0407.secon-gui.plist")
 }
 
 func autostartEnabled() bool {

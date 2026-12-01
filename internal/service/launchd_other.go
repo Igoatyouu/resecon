@@ -12,7 +12,7 @@ import (
 // (自分でソケットを作ろうとすると launchd の待ち受けと衝突する)。
 func ActivatedListener(name string) (net.Listener, error) {
 	if Managed() && OnDemand() {
-		return nil, errors.New("this secon was built without cgo and cannot use the launchd socket; rebuild with CGO_ENABLED=1")
+		return nil, errors.New("this resecon was built without cgo and cannot use the launchd socket; rebuild with CGO_ENABLED=1")
 	}
 	return nil, nil
 }

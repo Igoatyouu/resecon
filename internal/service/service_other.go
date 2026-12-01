@@ -14,3 +14,10 @@ func Managed() bool                       { return false }
 func StopSelf(user bool) error            { return errUnsupported }
 func StartSystem(prompt string) error     { return errUnsupported }
 func OnDemand() bool                      { return false }
+
+const SystemBinary = ""
+
+func InstallBinary(src string) (string, error) { return "", errUnsupported }
+func RemoveBinary() error                      { return errUnsupported }
+
+func RemoveLegacy(user bool) (string, error) { return "", nil }

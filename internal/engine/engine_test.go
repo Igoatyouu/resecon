@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/config"
 )
 
 // 接続ループ中のプロファイルを設定変更で止めてもデッドロックしないこと。

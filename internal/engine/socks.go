@@ -4,9 +4,9 @@ import (
 	"context"
 	"os"
 
-	"github.com/mikuta0407/secon/internal/l2"
-	"github.com/mikuta0407/secon/internal/proto"
-	"github.com/mikuta0407/secon/internal/usernet"
+	"github.com/Igoatyouu/resecon/internal/l2"
+	"github.com/Igoatyouu/resecon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/usernet"
 )
 
 // runSocksMode はセッションをユーザ空間 TCP/IP スタックで終端する。

@@ -9,14 +9,14 @@ import (
 	"time"
 )
 
-// instanceSocket は二重起動を防ぐためのソケット。2 つ目の secon-gui は
+// instanceSocket は二重起動を防ぐためのソケット。2 つ目の resecon-gui は
 // 既存のものに「ウィンドウを出して」と伝えて終了する。
 func instanceSocket() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		dir = os.TempDir()
 	}
-	return filepath.Join(dir, "secon", "gui.sock")
+	return filepath.Join(dir, "resecon", "gui.sock")
 }
 
 // claimInstance は自分が唯一の GUI になれれば listener を返す。
@@ -35,7 +35,7 @@ func claimInstance() (net.Listener, error) {
 	return net.Listen("unix", path)
 }
 
-var errAlreadyRunning = errors.New("secon-gui is already running")
+var errAlreadyRunning = errors.New("resecon-gui is already running")
 
 // serveInstance は後から起動された GUI からの要求を受け、show なら onShow を呼ぶ。
 func serveInstance(ln net.Listener, onShow func()) {

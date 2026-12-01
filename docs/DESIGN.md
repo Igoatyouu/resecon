@@ -1,4 +1,4 @@
-# secon 設計メモ (v0)
+# resecon 設計メモ (v0)
 
 Linux / macOS 向け SoftEther VPN クライアント (Go)。
 本書は「方針と骨組み」だけを決める。詳細は実装しながら詰める。
@@ -8,11 +8,11 @@ Linux / macOS 向け SoftEther VPN クライアント (Go)。
 ## 1. 全体像
 
 ```
- ┌──────────── secon-gui (メニューバー / トレイ) ───┐   ┌── secon (CLI) ──┐
+ ┌──────────── resecon-gui (メニューバー / トレイ) ───┐   ┌── resecon (CLI) ──┐
  └────────────────────┬────────────────────────────┘   └────────┬────────┘
                       │  Unix socket (HTTP+JSON)                  │
                       ▼                                           ▼
- ┌────────────────────────── secon daemon (常駐デーモン) ──────────────────────────┐
+ ┌────────────────────────── resecon daemon (常駐デーモン) ──────────────────────────┐
  │  Profile Manager ── 接続ごとに Session を1つ持つ                               │
  │                                                                                │
  │  Session                                                                       │
@@ -119,31 +119,31 @@ TCP を基本、UDP は後回し。プロファイルごとに複数定義。
 
 | バイナリ | 役割 |
 |---|---|
-| `secon daemon` | デーモン本体。全機能はここ |
-| `secon <cmd>` | CLI。デーモンを Unix socket 経由で操作 |
-| `secon-gui` | メニューバー/トレイ常駐。同じ API を叩くだけ (cgo が要るので別バイナリ) |
+| `resecon daemon` | デーモン本体。全機能はここ |
+| `resecon <cmd>` | CLI。デーモンを Unix socket 経由で操作 |
+| `resecon-gui` | メニューバー/トレイ常駐。同じ API を叩くだけ (cgo が要るので別バイナリ) |
 
 CLI / GUI はデーモンのクライアントにすぎない → ロジックの重複なし。
 Homebrew で配りやすいよう、デーモンと CLI は 1 バイナリにまとめた (実装時に変更)。
 
 ### API
-- Unix socket (`/var/run/secon.sock`、SOCKS のみのユーザ起動時は `$XDG_RUNTIME_DIR` 等) 上の HTTP+JSON
+- Unix socket (`/var/run/resecon.sock`、SOCKS のみのユーザ起動時は `$XDG_RUNTIME_DIR` 等) 上の HTTP+JSON
 - 状態変化は SSE (or long-poll) で GUI に通知
-- 権限: root デーモンは socket を `api.group` (既定: macOS は `admin`、Linux は `secon`→`sudo`→`wheel` の順で存在するもの) に開放
+- 権限: root デーモンは socket を `api.group` (既定: macOS は `admin`、Linux は `resecon`→`sudo`→`wheel` の順で存在するもの) に開放
 
 ### CLI 例
 ```
-secon status [profile]         # 一覧 / 詳細
-secon connect office           # 接続完了まで待つ
-secon disconnect office
-secon reload                   # 設定ファイル再読み込み (SIGHUP でも可)
-secon service install [--user] # launchd / systemd ユニット生成・登録
-secon debug dump|socks         # 開発用: デーモンを介さず直接接続
+resecon status [profile]         # 一覧 / 詳細
+resecon connect office           # 接続完了まで待つ
+resecon disconnect office
+resecon reload                   # 設定ファイル再読み込み (SIGHUP でも可)
+resecon service install [--user] # launchd / systemd ユニット生成・登録
+resecon debug dump|socks         # 開発用: デーモンを介さず直接接続
 ```
 
 ### サービス登録
-- macOS: `/Library/LaunchDaemons/io.github.mikuta0407.secon.plist` / `--user` で `~/Library/LaunchAgents` (SOCKS のみ)
-- Linux: `/etc/systemd/system/secon.service` / `--user` で `systemctl --user` 版
+- macOS: `/Library/LaunchDaemons/io.github.igoatyouu.resecon.plist` / `--user` で `~/Library/LaunchAgents` (SOCKS のみ)
+- Linux: `/etc/systemd/system/resecon.service` / `--user` で `systemctl --user` 版
 
 ### GUI
 - **Fyne** を採用 (`desktop.App.SetSystemTrayMenu` でトレイ、設定画面も同じツールキット)
@@ -184,15 +184,15 @@ listen = "127.0.0.1:13389"
 target = "10.20.0.5:3389"
 ```
 
-置き場所: `/etc/secon/config.toml` (デーモン) — パーミッション 0600。
+置き場所: `/etc/resecon/config.toml` (デーモン) — パーミッション 0600。
 
 ---
 
 ## 6. ディレクトリ構成
 
 ```
-cmd/secon/       CLI + デーモン (+ 開発用 debug コマンド)
-cmd/secon-gui/   トレイ GUI (Fyne)。状態表示・接続/切断・プロファイル編集 (API 経由)
+cmd/resecon/       CLI + デーモン (+ 開発用 debug コマンド)
+cmd/resecon-gui/   トレイ GUI (Fyne)。状態表示・接続/切断・プロファイル編集 (API 経由)
 internal/
   proto/         PACK, Hello/Auth, データチャネル, KeepAlive, SHA-0   (仕様: docs/PROTOCOL.md)
   transport/     TCP / HTTP CONNECT / TLS (証明書ピン留め)
@@ -203,8 +203,8 @@ internal/
   engine/        プロファイルごとの接続ループ・再接続・リスナ、モード (socks / nic)
   api/           Unix socket 上の HTTP+JSON (サーバ / クライアント, SSE)
   config/  service/
-.github/workflows/  CI・Release・Homebrew tap 更新 (Formula と Cask はワークフローが生成)
-packaging/       macOS の secon.app (Info.plist・アイコン・build-app.sh)、Linux の .desktop
+.github/workflows/  CI・Release
+packaging/       macOS の resecon.app (Info.plist・アイコン・build-app.sh)、Linux の .desktop
 dev/             開発用 VM 環境とテストスクリプト (dev/README.md)
 ```
 
@@ -214,7 +214,7 @@ dev/             開発用 VM 環境とテストスクリプト (dev/README.md)
 
 各段階で「動くもの」ができる順番にする。**root 不要な SOCKS モードを先に作る**とプロトコル部分の検証がしやすい。
 
-1. **プロトコル PoC** — 接続・認証して Ethernet フレームを受信、pcap に吐ける (`secon debug dump`)
+1. **プロトコル PoC** — 接続・認証して Ethernet フレームを受信、pcap に吐ける (`resecon debug dump`)
 2. **SOCKS モード** — netstack + DHCP + SOCKS5。curl で VPN 向こうに届けば成功
 3. **ポートフォワード**
 4. **デーモン + CLI** — Unix socket API、プロファイル管理、launchd/systemd 登録
@@ -230,6 +230,6 @@ dev/             開発用 VM 環境とテストスクリプト (dev/README.md)
 
 - **プロトコル互換性**: 非公開仕様。サーバのバージョン差異に注意。現状は SoftEther Server 5.01 (Ubuntu パッケージ) でのみ確認
 - **macOS の L2**: 目標は IP 通信 (SSH / HTTP / SMB 等) が通るレベル。ARP・DHCP・ユニキャスト IP を扱えれば十分で、NetBIOS ブロードキャスト等の L2 依存機能は対象外 (決定)
-- **配布**: Homebrew (tap + formula) で配布 (決定)。root デーモンは `sudo secon service install` で LaunchDaemon / systemd ユニットを登録する
+- **配布**: Homebrew (tap + formula) で配布 (決定)。root デーモンは `sudo resecon service install` で LaunchDaemon / systemd ユニットを登録する
 - **GUI と root デーモンの権限分離**: socket のグループ権限で足りるか
 - **パスワード保管**: 当面は平文ファイル (0600)、後で OS のキーストアへ

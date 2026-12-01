@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/l2"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/l2"
 )
 
 func pushedLease() *l2.Lease {
@@ -60,6 +60,40 @@ func TestNICSettingsSkipsRouteToVPNServer(t *testing.T) {
 	for _, r := range s.PushedRoutes {
 		if r.Dst.Contains(server) {
 			t.Fatalf("route %v would send the VPN connection into its own tunnel", r)
+		}
+	}
+}
+
+func TestNICSettingsDropsWidePushedRoutes(t *testing.T) {
+	l := pushedLease()
+	gw := netip.MustParseAddr("192.168.101.1")
+	l.Routes = append(l.Routes,
+		l2.Route{Dst: netip.MustParsePrefix("0.0.0.0/1"), Gateway: gw},
+		l2.Route{Dst: netip.MustParsePrefix("128.0.0.0/1"), Gateway: gw},
+		l2.Route{Dst: netip.MustParsePrefix("64.0.0.0/7"), Gateway: gw},
+		l2.Route{Dst: netip.MustParsePrefix("10.0.0.0/8"), Gateway: gw},
+	)
+	s := nicSettings(config.Profile{Mode: config.ModeNIC}, l, nil)
+	want := []l2.Route{
+		{Dst: netip.MustParsePrefix("192.168.122.0/24"), Gateway: gw},
+		{Dst: netip.MustParsePrefix("10.0.0.0/8"), Gateway: gw},
+	}
+	if !reflect.DeepEqual(s.PushedRoutes, want) {
+		t.Errorf("PushedRoutes = %v, want %v", s.PushedRoutes, want)
+	}
+}
+
+func TestNICSettingsRejectsUnsafePushedDomains(t *testing.T) {
+	l := pushedLease()
+	l.Domain = "evil.example\nset State:/Network/Global/Proxies"
+	l.Search = []string{"lab.example", "a b.example", `q"uote.example`}
+	for _, p := range []config.Profile{
+		{Mode: config.ModeNIC},
+		{Mode: config.ModeNIC, NIC: config.NIC{DNS: true}},
+	} {
+		s := nicSettings(p, l, nil)
+		if want := []string{"lab.example"}; !reflect.DeepEqual(s.DNSDomains, want) {
+			t.Errorf("dns=%v: DNSDomains = %q, want %q", p.NIC.DNS, s.DNSDomains, want)
 		}
 	}
 }

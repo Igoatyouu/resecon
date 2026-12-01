@@ -16,8 +16,8 @@ import (
 	"os/signal"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/proto"
-	"github.com/mikuta0407/secon/internal/transport"
+	"github.com/Igoatyouu/resecon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/transport"
 )
 
 func runDebug(args []string) error {

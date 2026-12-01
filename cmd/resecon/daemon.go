@@ -12,12 +12,12 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/mikuta0407/secon/internal/api"
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/engine"
-	"github.com/mikuta0407/secon/internal/i18n"
-	"github.com/mikuta0407/secon/internal/nic"
-	"github.com/mikuta0407/secon/internal/service"
+	"github.com/Igoatyouu/resecon/internal/api"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/nic"
+	"github.com/Igoatyouu/resecon/internal/service"
 )
 
 func runDaemon(args []string) error {
@@ -27,10 +27,10 @@ func runDaemon(args []string) error {
 	fs.Parse(args)
 
 	// 設定ファイルに誤りがあっても起動する (起動失敗→再起動を繰り返さないように)。
-	// その場合は接続設定なしで動き、修正後の 'secon reload' で反映する
+	// その場合は接続設定なしで動き、修正後の 'resecon reload' で反映する
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
-		log.Printf("config: %v (starting without profiles; fix it and run 'secon reload')", err)
+		log.Printf("config: %v (starting without profiles; fix it and run 'resecon reload')", err)
 		cfg = &config.Config{}
 	}
 	if *socket == "" {
@@ -45,7 +45,7 @@ func runDaemon(args []string) error {
 	}
 
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
-	log.Printf("secon daemon starting (config %s, socket %s)", *cfgPath, *socket)
+	log.Printf("resecon daemon starting (config %s, socket %s)", *cfgPath, *socket)
 
 	// macOS のソケット起動では launchd が待ち受けているソケットを受け取る。ソケットは launchd の
 	// ものなので終了時に消さない (消すと次の接続で起動できなくなる)
@@ -210,7 +210,7 @@ func defaultAPIGroup() string {
 	if os.Geteuid() != 0 {
 		return ""
 	}
-	candidates := []string{"secon", "sudo", "wheel"}
+	candidates := []string{"resecon", "secon", "sudo", "wheel"} // secon: group made for the original project
 	if runtime.GOOS == "darwin" {
 		candidates = []string{"admin"}
 	}

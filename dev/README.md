@@ -1,6 +1,6 @@
 # 開発環境
 
-ホストのネットワークを壊さないよう、secon の実行・試験はすべて VM 内で行う。
+ホストのネットワークを壊さないよう、resecon の実行・試験はすべて VM 内で行う。
 
 | VM | 種類 | 役割 |
 |---|---|---|
@@ -38,5 +38,5 @@ source dev/vm/env.sh         # mac_ssh / mac_scp / lima_ip などのヘルパー
 
 VM にはハードウェア描画の OpenGL が無いので、`dev/macgui/build.sh` で GLFW の要求を外したテスト用ビルドを作る。
 GUI セッションでの実行は `dev/macgui/run.sh <cmd>` (ssh からはウィンドウサーバに届かないため)。
-`click X Y [move]` でクリック/カーソル移動 (座標はポイント)、`wins secon` でウィンドウ一覧、`screencapture -x` で画面取得。
+`click X Y [move]` でクリック/カーソル移動 (座標はポイント)、`wins resecon` でウィンドウ一覧、`screencapture -x` で画面取得。
 VM は画面付きで起動しておくこと (`tart run --vnc-experimental client-mac`。`--no-graphics` だとディスプレイが無い)。

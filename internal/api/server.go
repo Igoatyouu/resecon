@@ -12,8 +12,8 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/engine"
 )
 
 // Store はプロファイル設定の読み書き (設定ファイルへの保存とデーモンへの反映を行う)。

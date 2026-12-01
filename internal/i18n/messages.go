@@ -24,9 +24,9 @@ var messages = map[string]string{
 	"cfg.invalidDNS":             "invalid DNS server %q",
 	"cfg.invalidDNSDomain":       "invalid DNS domain %q (e.g. corp.example)",
 	"cfg.socksPasswordNeedsUser": "set a SOCKS5 user name together with the password",
-	"cfg.fileError":              "the config file has errors (%s); fix it and run 'secon reload'",
+	"cfg.fileError":              "the config file has errors (%s); fix it and run 'resecon reload'",
 	// CLI
-	"cli.usage": `usage: secon <command> [args]
+	"cli.usage": `usage: resecon <command> [args]
 
 commands:
   status [profile]       list profiles, or show details of one
@@ -43,15 +43,16 @@ commands:
 	"cli.noSuchProfile":  "no such profile: %s",
 	"cli.connected":      "connected: %s (%s)",
 	"cli.waitTimeout":    "timed out waiting for the connection (the daemon keeps trying)",
-	"cli.connectFailed":  "%s: %s (the daemon keeps retrying; run 'secon disconnect %s' to stop)",
+	"cli.connectFailed":  "%s: %s (the daemon keeps retrying; run 'resecon disconnect %s' to stop)",
 	"cli.connectStopped": "%s: %s",
 	"cli.streamClosed":   "the daemon closed the connection",
-	"cli.createdConfig":  "created %s (edit it, then run 'secon reload')",
+	"cli.migratedConfig": "copied the secon profiles from %s to %s",
+	"cli.createdConfig":  "created %s (edit it, then run 'resecon reload')",
 	"cli.installed":      "installed %s",
 	"cli.removed":        "removed %s",
-	"cli.daemonNotFound": "the daemon is not running (%s); start it with 'secon service install'",
+	"cli.daemonNotFound": "the daemon is not running (%s); start it with 'resecon service install'",
 	"cli.permission":     "permission denied on %s: add your user to group %q (or set api.group in the config)",
-	"cli.sampleConfig": `# secon config file. After editing, run 'secon reload'.
+	"cli.sampleConfig": `# resecon config file. After editing, run 'resecon reload'.
 #
 # [[profile]]
 # name = "office"
@@ -99,7 +100,7 @@ commands:
 	"detail.traffic":       "%s (%d packets)",
 	"detail.selectProfile": "Select a profile",
 	// 接続マネージャ
-	"mgr.title":         "secon Connection Manager",
+	"mgr.title":         "resecon Connection Manager",
 	"mgr.infoTitle":     "Connection info: %s",
 	"mgr.deleteTitle":   "Delete",
 	"mgr.deleteConfirm": "Delete profile %q?",
@@ -176,7 +177,7 @@ commands:
 	"tray.error":           "Error: %s",
 	"tray.autostart":       "Start at Login",
 	// デーモンの起動・停止
-	"auth.startDaemon":       "secon wants to start the VPN daemon.",
+	"auth.startDaemon":       "resecon wants to start the VPN daemon.",
 	"err.daemonStillRunning": "The daemon did not stop",
 	// 通知
 	"notify.connected":    "Connected to %s (%s)",

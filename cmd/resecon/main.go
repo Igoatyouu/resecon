@@ -1,11 +1,11 @@
-// secon は SoftEther VPN クライアントの CLI。
+// resecon は SoftEther VPN クライアントの CLI。
 package main
 
 import (
 	"fmt"
 	"os"
 
-	"github.com/mikuta0407/secon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/i18n"
 )
 
 // version はリリースビルドで -ldflags "-X main.version=..." により埋め込む。
@@ -33,7 +33,7 @@ func main() {
 	case "debug":
 		err = runDebug(args)
 	case "version", "--version":
-		fmt.Println("secon", version)
+		fmt.Println("resecon", version)
 		return
 	case "help", "-h", "--help":
 		fmt.Print(i18n.T("cli.usage"))
@@ -42,7 +42,7 @@ func main() {
 		usage()
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "secon:", err)
+		fmt.Fprintln(os.Stderr, "resecon:", err)
 		os.Exit(1)
 	}
 }

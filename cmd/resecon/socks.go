@@ -11,9 +11,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mikuta0407/secon/internal/forward"
-	"github.com/mikuta0407/secon/internal/socks5"
-	"github.com/mikuta0407/secon/internal/usernet"
+	"github.com/Igoatyouu/resecon/internal/forward"
+	"github.com/Igoatyouu/resecon/internal/socks5"
+	"github.com/Igoatyouu/resecon/internal/usernet"
 )
 
 type multiFlag []string

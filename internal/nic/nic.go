@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/mikuta0407/secon/internal/l2"
+	"github.com/Igoatyouu/resecon/internal/l2"
 )
 
 // Device は Ethernet フレームを送受信する仮想 NIC。
@@ -39,7 +39,7 @@ var invalidChars = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 
 // InterfaceName はプロファイル名から Linux のインターフェース名 (15 文字以内) を作る。
 func InterfaceName(profile string) string {
-	n := "secon-" + invalidChars.ReplaceAllString(strings.ToLower(profile), "")
+	n := "rsc-" + invalidChars.ReplaceAllString(strings.ToLower(profile), "")
 	if len(n) > 15 {
 		n = n[:15]
 	}

@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const unitName = "secon.service"
+const unitName = "resecon.service"
 
 func unitPath(user bool) string {
 	if user {
@@ -39,7 +39,7 @@ func Install(o Options) (string, error) {
 		target = "default.target"
 	}
 	unit := fmt.Sprintf(`[Unit]
-Description=secon SoftEther VPN client
+Description=resecon SoftEther VPN client
 Wants=network-online.target
 After=network-online.target
 
@@ -88,7 +88,7 @@ func Installed(user bool) bool {
 // Start は登録済みのデーモンを起動する。
 func Start(user bool) error { return systemctl(user, "start", unitName) }
 
-// Managed はこのプロセスが systemd のユニット (secon.service) として動いているかを返す。
+// Managed はこのプロセスが systemd のユニット (resecon.service) として動いているかを返す。
 func Managed() bool {
 	b, _ := os.ReadFile("/proc/self/cgroup")
 	for _, line := range strings.Split(string(b), "\n") {
@@ -120,3 +120,24 @@ func StartSystem(prompt string) error {
 
 // OnDemand は macOS のソケット起動用。Linux では常に false。
 func OnDemand() bool { return false }
+
+// SystemBinary is where 'resecon service install' copies the executable the root daemon runs
+// (see InstallBinary).
+const SystemBinary = "/usr/local/libexec/resecon/resecon"
+
+// legacyUnit is the systemd unit secon registered.
+const legacyUnit = "secon.service"
+
+// RemoveLegacy stops, disables and removes the systemd unit secon registered (system, or the
+// user's with user) and returns the unit file it removed, or "" if there was none.
+func RemoveLegacy(user bool) (string, error) {
+	path := filepath.Join(filepath.Dir(unitPath(user)), legacyUnit)
+	if _, err := os.Stat(path); err != nil {
+		return "", nil
+	}
+	systemctl(user, "disable", "--now", legacyUnit) // already stopped is fine
+	if err := os.Remove(path); err != nil {
+		return "", err
+	}
+	return path, systemctl(user, "daemon-reload")
+}

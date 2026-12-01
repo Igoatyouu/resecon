@@ -1,6 +1,6 @@
-// mkicon は secon のアプリアイコン (角丸の四角に盾と鍵穴) を描き、.iconset 用の PNG を出力する。
+// mkicon は resecon のアプリアイコン (角丸の四角に盾と鍵穴) を描き、.iconset 用の PNG を出力する。
 //
-//	go run ./packaging/macos/mkicon out.iconset && iconutil -c icns out.iconset -o secon.icns
+//	go run ./packaging/macos/mkicon out.iconset && iconutil -c icns out.iconset -o resecon.icns
 package main
 
 import (

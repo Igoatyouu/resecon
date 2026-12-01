@@ -11,7 +11,7 @@ import (
 )
 
 // Label は launchd のラベル / systemd のユニット名。
-const Label = "io.github.mikuta0407.secon"
+const Label = "io.github.igoatyouu.resecon"
 
 // ErrCanceled は管理者認証がキャンセルされたことを表す。
 var ErrCanceled = errors.New("canceled")
@@ -23,8 +23,8 @@ type Options struct {
 	Config     string // 設定ファイル
 }
 
-// Executable は登録に使う secon のパスを返す。
-// Homebrew の Cellar 内の実体ではなく、アップグレード後も有効な bin/secon を優先する。
+// Executable は登録に使う resecon のパスを返す。
+// Homebrew の Cellar 内の実体ではなく、アップグレード後も有効な bin/resecon を優先する。
 func Executable() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {

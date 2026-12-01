@@ -9,10 +9,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/l2"
-	"github.com/mikuta0407/secon/internal/nic"
-	"github.com/mikuta0407/secon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/l2"
+	"github.com/Igoatyouu/resecon/internal/nic"
+	"github.com/Igoatyouu/resecon/internal/proto"
 )
 
 func init() {
@@ -181,7 +181,9 @@ func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr) nic.Setting
 	// デフォルト経路は default_gateway に任せ、VPN サーバ・プロキシ自身を含む経路は張らない (ループになる)
 pushed:
 	for _, r := range l.Routes {
-		if r.Dst.Bits() == 0 {
+		// A route wider than /8 (0.0.0.0/1 + 128.0.0.0/1, for example) would let the hub, or any
+		// client on it answering DHCP, take all traffic although default_gateway is off
+		if r.Dst.Bits() < minPushedRouteBits {
 			continue
 		}
 		for _, b := range bypass {
@@ -196,15 +198,30 @@ pushed:
 		s.DNS = l.DNS
 		s.DNSDomains = p.NIC.DNSDomains
 		if len(s.DNSDomains) == 0 {
-			s.DNSDomains = l.Domains()
+			s.DNSDomains = pushedDomains(l)
 		}
-	case !p.NIC.DefaultGateway && len(l.DNS) > 0 && len(l.Domains()) > 0:
+	case !p.NIC.DefaultGateway && len(l.DNS) > 0 && len(pushedDomains(l)) > 0:
 		// DHCP がドメインを配っているなら、そのドメインだけ VPN 側 DNS で引く。
 		// ドメインが無いときにすべての名前解決を奪うのは nic.dns を明示したときだけ
 		s.DNS = l.DNS
-		s.DNSDomains = l.Domains()
+		s.DNSDomains = pushedDomains(l)
 	}
 	return s
+}
+
+// minPushedRouteBits is the shortest prefix accepted from DHCP options 121 / 249.
+const minPushedRouteBits = 8
+
+// pushedDomains returns the DNS domains from DHCP (options 15 / 119) that are plain DNS names.
+// They come from the hub and end up in a root scutil script, so a newline or space must never pass.
+func pushedDomains(l *l2.Lease) []string {
+	var out []string
+	for _, d := range l.Domains() {
+		if config.ValidDomain(d) {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 func addrStrings(as []netip.Addr) []string {

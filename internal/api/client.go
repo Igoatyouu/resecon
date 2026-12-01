@@ -18,9 +18,9 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/engine"
-	"github.com/mikuta0407/secon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/i18n"
 )
 
 // Client は制御 API のクライアント。
@@ -52,7 +52,7 @@ func (c *Client) doBody(ctx context.Context, method, path string, in, out any) e
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://secon"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, "http://resecon"+path, body)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func (c *Client) DeleteProfile(ctx context.Context, name string) error {
 
 // Events は状態変化のたびに fn を呼ぶ。ctx が終わるか接続が切れると戻る。
 func (c *Client) Events(ctx context.Context, fn func([]engine.Status)) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://secon/v1/events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://resecon/v1/events", nil)
 	if err != nil {
 		return err
 	}
