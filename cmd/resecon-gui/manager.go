@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"time"
 
 	"fyne.io/fyne/v2"
@@ -31,6 +32,12 @@ type managerWindow struct {
 	title   *widget.Label
 
 	connectBtn, disconnectBtn, editBtn, deleteBtn *widget.Button
+
+	// Drag and drop to reorder: the row being dragged, where it would land, the order before the
+	// drag (also updated by daemon events during the drag), and the vertical distance moved.
+	dragFrom, dragTo int
+	dragOrig         []engine.Status
+	dragDY           float32
 }
 
 var managerColumns = []struct {
@@ -57,7 +64,7 @@ func bytesOrDash(s engine.Status, n uint64) string {
 }
 
 func newManagerWindow(g *gui) *managerWindow {
-	m := &managerWindow{g: g, selRow: -1}
+	m := &managerWindow{g: g, selRow: -1, dragFrom: -1}
 	m.w = g.app.NewWindow("")
 	m.w.SetCloseIntercept(func() { m.visible = false; m.w.Hide() })
 	m.build()
@@ -130,6 +137,11 @@ func (m *managerWindow) show() {
 }
 
 func (m *managerWindow) updateStatus(st []engine.Status) {
+	if m.dragFrom >= 0 {
+		// Keep showing the order being dragged; apply the new state underneath it
+		m.dragOrig = st
+		st = movedStatus(st, m.dragFrom, m.dragTo)
+	}
 	m.status = st
 	if findStatus(st, m.selected) != nil {
 		if m.selected == m.pending {
@@ -220,6 +232,70 @@ func (c *tableCell) DoubleTapped(*fyne.PointEvent) {
 func (c *tableCell) TappedSecondary(e *fyne.PointEvent) {
 	c.m.selectRow(c.row)
 	c.m.showContextMenu(e.AbsolutePosition)
+}
+
+// Dragged moves the profile of this row: the table shows the new order while dragging.
+func (c *tableCell) Dragged(e *fyne.DragEvent) {
+	m := c.m
+	if m.dragFrom < 0 {
+		if c.row < 0 || c.row >= len(m.status) {
+			return
+		}
+		m.selectRow(c.row)
+		m.dragFrom, m.dragTo, m.dragDY = c.row, c.row, 0
+		m.dragOrig = m.status
+	}
+	m.dragDY += e.Dragged.DY
+	pitch := c.Size().Height + m.table.Theme().Size(theme.SizeNamePadding)
+	if pitch <= 0 {
+		return
+	}
+	to := m.dragFrom + int(math.Round(float64(m.dragDY/pitch)))
+	to = max(0, min(to, len(m.dragOrig)-1))
+	if to == m.dragTo {
+		return
+	}
+	m.dragTo = to
+	m.status = movedStatus(m.dragOrig, m.dragFrom, to)
+	m.selRow = -1
+	m.syncSelection()
+	m.refresh()
+}
+
+// DragEnd saves the new order. The daemon writes it to the config file; the menu bar and
+// 'resecon status' follow it.
+func (c *tableCell) DragEnd() {
+	m := c.m
+	from, to := m.dragFrom, m.dragTo
+	m.dragFrom = -1
+	if from < 0 || from >= len(m.dragOrig) {
+		return
+	}
+	name := m.dragOrig[from].Name
+	if from == to {
+		return
+	}
+	m.g.call(func(ctx context.Context) error {
+		err := m.g.client.MoveProfile(ctx, name, to)
+		if err != nil {
+			// Put the rows back where the daemon has them
+			fyne.Do(func() { m.updateStatus(m.dragOrig) })
+		}
+		return err
+	})
+}
+
+// movedStatus returns st with the row at from moved to to.
+func movedStatus(st []engine.Status, from, to int) []engine.Status {
+	if from < 0 || from >= len(st) || from == to {
+		return st
+	}
+	to = max(0, min(to, len(st)-1))
+	out := make([]engine.Status, 0, len(st))
+	out = append(out, st[:from]...)
+	out = append(out, st[from+1:]...)
+	out = append(out[:to], append([]engine.Status{st[from]}, out[to:]...)...)
+	return out
 }
 
 func (m *managerWindow) selectRow(row int) {

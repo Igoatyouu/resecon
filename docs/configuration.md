@@ -72,7 +72,7 @@ listen = "127.0.0.1:1080"
 
 ## Profile reference
 
-Each `[[profile]]` block is one VPN connection.
+Each `[[profile]]` block is one VPN connection. Profiles are shown in the order of the file; dragging them in the connection manager changes it.
 
 | Key | Default | Description |
 |---|---|---|

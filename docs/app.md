@@ -38,6 +38,8 @@ Opening the app from Launchpad or Finder opens the connection manager. Opening i
 
 Double-click a profile to connect it, or to disconnect it if it is connected. Right-click a row for the same actions as the toolbar.
 
+Drag a profile up or down to change the order of the profiles. The menu bar and `resecon status` use the same order, which is saved in the config file. Moving a profile does not interrupt its connection.
+
 ## Creating and editing profiles
 
 1. Click **New**, or select a profile and click **Properties**.
@@ -46,6 +48,8 @@ Double-click a profile to connect it, or to disconnect it if it is connected. Ri
 4. Click **Save**. The daemon writes the [config file](configuration.md) and applies the change at once.
 
 When you edit an existing profile, leaving the password empty keeps the saved one.
+
+New profiles start with **Do not verify the certificate** ticked, because SoftEther servers usually have a self-signed certificate that your system does not trust. Anyone able to intercept the connection could then read it, and with RADIUS / NT domain authentication, your password. Paste the server certificate's SHA-256 in **Certificate** to pin it: a pinned certificate is always checked, even with the box ticked. [Server certificate](configuration.md#server-certificate) shows how to get it.
 
 ![Profile properties](images/en/properties.png)
 

@@ -2,6 +2,16 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.2] - 2026-12-01
+
+### Added
+
+- Drag a profile up or down in the connection manager to change the order of the profiles. The menu bar and `resecon status` use the same order, which is saved in the config file. Connections are not interrupted.
+
+### Changed
+
+- New profiles start with **Do not verify the certificate** ticked, since SoftEther servers usually have a self-signed certificate. A pinned certificate (`cert_sha256`) is still checked; pinning is recommended, see [Server certificate](https://github.com/Igoatyouu/resecon/blob/main/docs/configuration.md#server-certificate).
+
 ## [0.5.1] - 2026-12-01
 
 ### Added
@@ -37,5 +47,6 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.5.2]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.1
 [0.5.0]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.0

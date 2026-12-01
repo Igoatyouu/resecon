@@ -21,6 +21,7 @@ type Store interface {
 	Profiles() []config.Profile
 	PutProfile(oldName string, p config.Profile) error // oldName が空なら追加
 	DeleteProfile(name string) error
+	MoveProfile(name string, index int) error // index: new position (0 = first)
 }
 
 // Server は制御 API サーバ。
@@ -81,6 +82,7 @@ func (s *Server) Serve(ln net.Listener) error {
 	mux.HandleFunc("POST /v1/config/profiles", s.putProfile)
 	mux.HandleFunc("PUT /v1/config/profiles/{name}", s.putProfile)
 	mux.HandleFunc("DELETE /v1/config/profiles/{name}", s.deleteProfile)
+	mux.HandleFunc("POST /v1/config/profiles/{name}/move", s.moveProfile)
 	s.srv = &http.Server{Handler: mux}
 	err := s.srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
@@ -166,6 +168,24 @@ func (s *Server) putProfile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) deleteProfile(w http.ResponseWriter, r *http.Request) {
 	if err := s.Store.DeleteProfile(r.PathValue("name")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// moveRequest is the body of POST /v1/config/profiles/{name}/move.
+type moveRequest struct {
+	Index int `json:"index"`
+}
+
+func (s *Server) moveProfile(w http.ResponseWriter, r *http.Request) {
+	var req moveRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	if err := s.Store.MoveProfile(r.PathValue("name"), req.Index); err != nil {
 		writeErr(w, err)
 		return
 	}

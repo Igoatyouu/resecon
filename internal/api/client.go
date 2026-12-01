@@ -132,6 +132,12 @@ func (c *Client) DeleteProfile(ctx context.Context, name string) error {
 	return c.do(ctx, http.MethodDelete, "/v1/config/profiles/"+url.PathEscape(name), nil)
 }
 
+// MoveProfile moves a profile to position index (0 = first) in the config file. The order is the
+// one of the connection manager, the menu bar and 'resecon status'.
+func (c *Client) MoveProfile(ctx context.Context, name string, index int) error {
+	return c.doBody(ctx, http.MethodPost, "/v1/config/profiles/"+url.PathEscape(name)+"/move", moveRequest{Index: index}, nil)
+}
+
 // Events は状態変化のたびに fn を呼ぶ。ctx が終わるか接続が切れると戻る。
 func (c *Client) Events(ctx context.Context, fn func([]engine.Status)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://resecon/v1/events", nil)

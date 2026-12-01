@@ -54,3 +54,63 @@ func TestConfigStoreUpdateKeepsManualEditsAndPasswords(t *testing.T) {
 		t.Errorf("profile a = %+v", after.Profiles[0])
 	}
 }
+
+func TestConfigStoreMoveProfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	var b []byte
+	for _, n := range []string{"a", "b", "c", "d"} {
+		b = append(b, "[[profile]]\nname = \""+n+"\"\nserver = \"vpn.example.com:443\"\nhub = \"VPN\"\nuser = \"u\"\n\n"...)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := engine.NewManager()
+	m.Logf = t.Logf
+	defer m.Close()
+	m.Apply(cfg)
+	s := &configStore{path: path, cfg: cfg, m: m}
+
+	order := func() string {
+		c, err := config.Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o string
+		for _, p := range c.Profiles {
+			o += p.Name
+		}
+		return o
+	}
+	for _, c := range []struct {
+		name  string
+		index int
+		want  string
+	}{
+		{"d", 0, "dabc"},
+		{"d", 3, "abcd"},
+		{"a", 2, "bcad"},
+		{"b", 99, "cadb"}, // clamped to the end
+		{"b", -5, "bcad"}, // clamped to the start
+	} {
+		if err := s.MoveProfile(c.name, c.index); err != nil {
+			t.Fatal(err)
+		}
+		if got := order(); got != c.want {
+			t.Errorf("move %s to %d: order %s, want %s", c.name, c.index, got, c.want)
+		}
+	}
+	var st string
+	for _, x := range m.Status() {
+		st += x.Name
+	}
+	if st != "bcad" {
+		t.Errorf("status order %s, want bcad (the menu bar follows it)", st)
+	}
+	if err := s.MoveProfile("nope", 0); err == nil {
+		t.Error("moving an unknown profile succeeded")
+	}
+}

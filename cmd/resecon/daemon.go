@@ -205,6 +205,27 @@ func (s *configStore) DeleteProfile(name string) error {
 	})
 }
 
+// MoveProfile moves name to position index (clamped to the list). Only the order changes, so the
+// engine keeps every runner and nothing reconnects.
+func (s *configStore) MoveProfile(name string, index int) error {
+	return s.update(func(c *config.Config) error {
+		from := -1
+		for i := range c.Profiles {
+			if c.Profiles[i].Name == name {
+				from = i
+			}
+		}
+		if from < 0 {
+			return fmt.Errorf("%w: %s", engine.ErrNoProfile, name)
+		}
+		p := c.Profiles[from]
+		rest := append(c.Profiles[:from:from], c.Profiles[from+1:]...)
+		index = max(0, min(index, len(rest)))
+		c.Profiles = append(rest[:index:index], append([]config.Profile{p}, rest[index:]...)...)
+		return nil
+	})
+}
+
 // defaultAPIGroup は root デーモンのソケットを操作できるグループの既定値。
 func defaultAPIGroup() string {
 	if os.Geteuid() != 0 {

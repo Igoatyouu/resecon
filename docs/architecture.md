@@ -101,6 +101,7 @@ HTTP + JSON over a Unix socket.
 | `POST /v1/reload` | Re-read the config file |
 | `POST /v1/shutdown` | Stop the daemon |
 | `GET /v1/config/profiles` | Profiles, passwords removed |
+| `POST /v1/config/profiles/{name}/move` | Move a profile to another position (`{"index": 0}`) |
 | `POST /v1/config/profiles`, `PUT /v1/config/profiles/{name}`, `DELETE ...` | Edit profiles. The daemon validates, writes the file and applies it |
 
 Passwords never leave the daemon: `GET` returns `password_set` instead, and a `PUT` with an empty password and `password_set` keeps the stored one.

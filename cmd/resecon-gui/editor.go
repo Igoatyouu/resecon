@@ -64,7 +64,9 @@ func newProfileEditor(g *gui, orig *config.Profile) *profileEditor {
 	if orig != nil {
 		e.fill(*orig)
 	} else {
-		e.fill(config.Profile{Hub: "VPN", Mode: config.ModeNIC})
+		// SoftEther servers usually have a self-signed certificate, which the system does not
+		// trust: start new profiles with the check off. A pinned SHA-256 is still enforced.
+		e.fill(config.Profile{Hub: "VPN", Mode: config.ModeNIC, Insecure: true})
 	}
 	e.w.Resize(fyne.NewSize(620, 620))
 	return e
