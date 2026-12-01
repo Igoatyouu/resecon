@@ -1,0 +1,86 @@
+# The app
+
+`resecon.app` (macOS) and `resecon-gui` (Linux) put resecon in the menu bar or the system tray. The app does not connect by itself: it drives the [daemon](daemon.md), which must be installed.
+
+- [Menu bar](#menu-bar)
+- [Connection manager](#connection-manager)
+- [Creating and editing profiles](#creating-and-editing-profiles)
+- [Start at login](#start-at-login)
+- [Quitting](#quitting)
+- [Linux](#linux)
+
+## Menu bar
+
+![Menu bar menu](images/en/tray.png)
+
+The icon turns green while at least one profile is connected. Each profile has a submenu with its mode, address and any error, and **Connect** / **Disconnect** and **Properties…**.
+
+The menu also has:
+
+| Item | Does |
+|---|---|
+| **Connection Manager…** | Opens the main window |
+| **Start at Login** | Starts the app when you log in |
+| **Update to resecon x.y.z…** | Shown when an update is available (macOS) |
+| **Check for Updates…** | Checks now (macOS) |
+| **Check for Updates Automatically** | Checks at start and once a day (macOS) |
+| **Quit** | See [Quitting](#quitting) |
+
+## Connection manager
+
+Opening the app from Launchpad or Finder opens the connection manager. Opening it again while it runs brings the window back.
+
+| Area | Shows |
+|---|---|
+| Toolbar | **Connect**, **Disconnect**, **New**, **Properties** and **Delete** for the selected profile |
+| Table | State, mode, server, hub, IP address, data received and sent, uptime. Refreshed every 2 seconds |
+| Bottom pane | Gateway, DNS, virtual interface, SOCKS5 address, port forwards, session, server build, packet counts |
+
+Double-click a profile to connect it, or to disconnect it if it is connected. Right-click a row for the same actions as the toolbar.
+
+## Creating and editing profiles
+
+1. Click **New**, or select a profile and click **Properties**.
+2. Fill in the server (`host:port`), the virtual hub, the user name and the password. Leave the password empty for anonymous authentication. Tick **RADIUS / NT domain authentication** for those accounts.
+3. Choose the mode and the address source (**DHCP** or **Static**). Only the fields that apply are shown.
+4. Click **Save**. The daemon writes the [config file](configuration.md) and applies the change at once.
+
+When you edit an existing profile, leaving the password empty keeps the saved one.
+
+![Profile properties](images/en/properties.png)
+
+The properties window of an existing profile also has a **Connect** / **Disconnect** button and a **Connection info** tab.
+
+## Start at login
+
+**Start at Login** in the menu starts the app in the menu bar when you log in, without opening a window. On macOS it adds `~/Library/LaunchAgents/io.github.igoatyouu.resecon-gui.plist`; on Linux, `~/.config/autostart/resecon-gui.desktop`.
+
+## Quitting
+
+### macOS
+
+The system daemon runs only while the app is open ([on demand](daemon.md#macos-the-daemon-runs-on-demand)).
+
+| Item | Does |
+|---|---|
+| **Quit** (or Cmd+Q) | Disconnects every VPN, stops the daemon, closes the app |
+| **Quit (Keep VPNs Connected)** | Closes the app only. VPNs stay connected |
+
+### Linux
+
+| Item | Does |
+|---|---|
+| **Stop Daemon** / **Start Daemon** | Stops or starts the daemon. Starting the system daemon asks for your password |
+| **Quit and Stop Daemon** | Stops the daemon, then closes the app |
+| **Quit (Keep Daemon)** | Closes the app only |
+
+## Linux
+
+The tray app is not in the Linux release archives: build it from source (see [Development](development.md#building)). It needs a desktop with a StatusNotifierItem tray; on GNOME, install the AppIndicator extension.
+
+To list it in your applications menu:
+
+```sh
+install -Dm644 packaging/linux/resecon-gui.desktop ~/.local/share/applications/resecon-gui.desktop
+install -Dm644 packaging/linux/resecon.png ~/.local/share/icons/hicolor/256x256/apps/resecon.png
+```

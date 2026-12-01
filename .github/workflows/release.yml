@@ -108,6 +108,44 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          path: src
+
+      # The release description is the version's section of CHANGELOG.md (no generated notes)
+      - name: Release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          awk -v v="${tag#v}" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[[^]]+\]: / { next }
+            on { print }
+          ' src/CHANGELOG.md | sed -e '/./,$!d' > notes.md
+          if [ ! -s notes.md ]; then
+            echo "::error::CHANGELOG.md has no section for ${tag#v}"
+            exit 1
+          fi
+          cat >> notes.md <<EOF
+
+          ---
+
+          **Install**: see the [README](https://github.com/${{ github.repository }}/blob/${tag}/README.md#installation). On macOS, earlier versions with in-app updates offer this one on their own.
+
+          Checksums are in \`SHA256SUMS\`.
+          EOF
+          cat notes.md
+
+      - name: Checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum *.zip > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Release flags
         id: relflags
         shell: bash
@@ -126,8 +164,9 @@ jobs:
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: ${{ github.event.inputs.tag || github.ref_name }}
-          files: dist/**/*
-          generate_release_notes: true
+          files: dist/*
+          body_path: notes.md
+          generate_release_notes: false
           fail_on_unmatched_files: true
           prerelease: ${{ steps.relflags.outputs.prerelease }}
           make_latest: ${{ steps.relflags.outputs.make_latest }}
