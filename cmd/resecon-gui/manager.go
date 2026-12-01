@@ -8,6 +8,7 @@ import (
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/driver/desktop"
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
@@ -32,6 +33,11 @@ type managerWindow struct {
 	title   *widget.Label
 
 	connectBtn, disconnectBtn, editBtn, deleteBtn *widget.Button
+	upBtn, downBtn                                *widget.Button
+
+	empty      *widget.Label   // shown over the table when there is no profile
+	banner     *fyne.Container // "cannot reach the daemon", shown above the table
+	bannerText *widget.Label
 
 	// Drag and drop to reorder: the row being dragged, where it would land, the order before the
 	// drag (also updated by daemon events during the drag), and the vertical distance moved.
@@ -45,6 +51,7 @@ var managerColumns = []struct {
 	width float32
 	value func(s engine.Status) string
 }{
+	{"", 28, func(engine.Status) string { return "≡" }}, // drag handle
 	{"col.name", 120, func(s engine.Status) string { return s.Name }},
 	{"col.state", 110, func(s engine.Status) string { return stateText(s.State) }},
 	{"col.mode", 60, func(s engine.Status) string { return s.Mode }},
@@ -81,9 +88,14 @@ func (m *managerWindow) build() {
 		func(id widget.TableCellID, o fyne.CanvasObject) {
 			c := o.(*tableCell)
 			s := m.status[id.Row]
-			c.row = id.Row
+			c.row, c.col = id.Row, id.Col
 			c.SetText(managerColumns[id.Col].value(s))
-			c.TextStyle.Bold = s.Name == m.selected
+			c.TextStyle.Bold = s.Name == m.selected && id.Col != handleCol
+			c.Importance = widget.MediumImportance
+			c.Alignment = fyne.TextAlignLeading
+			if id.Col == handleCol {
+				c.Importance, c.Alignment = widget.LowImportance, fyne.TextAlignCenter
+			}
 			c.Refresh()
 		},
 	)
@@ -93,7 +105,11 @@ func (m *managerWindow) build() {
 	}
 	m.table.UpdateHeader = func(id widget.TableCellID, o fyne.CanvasObject) {
 		if id.Col >= 0 {
-			o.(*widget.Label).SetText(i18n.T(managerColumns[id.Col].key))
+			text := ""
+			if k := managerColumns[id.Col].key; k != "" {
+				text = i18n.T(k)
+			}
+			o.(*widget.Label).SetText(text)
 		}
 	}
 	for i, c := range managerColumns {
@@ -114,16 +130,32 @@ func (m *managerWindow) build() {
 	newBtn := widget.NewButtonWithIcon(i18n.T("btn.new"), theme.ContentAddIcon(), func() { m.g.openEditor("") })
 	m.editBtn = widget.NewButtonWithIcon(i18n.T("btn.properties"), theme.DocumentCreateIcon(), func() { m.g.openEditor(m.selected) })
 	m.deleteBtn = widget.NewButtonWithIcon(i18n.T("btn.delete"), theme.DeleteIcon(), m.remove)
+	m.upBtn = widget.NewButtonWithIcon(i18n.T("btn.moveUp"), theme.MoveUpIcon(), func() { m.moveSelected(-1) })
+	m.downBtn = widget.NewButtonWithIcon(i18n.T("btn.moveDown"), theme.MoveDownIcon(), func() { m.moveSelected(1) })
 	m.connectBtn.Importance = widget.HighImportance
-	toolbar := container.NewHBox(m.connectBtn, m.disconnectBtn, widget.NewSeparator(), newBtn, m.editBtn, m.deleteBtn, layout.NewSpacer())
+	toolbar := container.NewHBox(m.connectBtn, m.disconnectBtn, widget.NewSeparator(), newBtn, m.editBtn, m.deleteBtn,
+		widget.NewSeparator(), m.upBtn, m.downBtn, layout.NewSpacer())
+
+	m.empty = widget.NewLabelWithStyle(i18n.T("mgr.empty"), fyne.TextAlignCenter, fyne.TextStyle{})
+	m.empty.Importance = widget.LowImportance
+	m.bannerText = widget.NewLabel("")
+	m.bannerText.Wrapping = fyne.TextWrapWord
+	m.bannerText.Importance = widget.WarningImportance
+	m.banner = container.NewBorder(nil, nil, widget.NewIcon(theme.WarningIcon()), nil, m.bannerText)
+	m.banner.Hide()
 
 	m.details = newDetailsView()
 	m.title = widget.NewLabelWithStyle("", fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	detailPane := container.NewBorder(m.title, nil, nil, nil, container.NewVScroll(m.details.box))
 
-	split := container.NewVSplit(m.table, detailPane)
+	split := container.NewVSplit(container.NewStack(m.table, container.NewCenter(m.empty)), detailPane)
 	split.Offset = 0.45
-	m.w.SetContent(container.NewBorder(container.NewVBox(toolbar, widget.NewSeparator()), nil, nil, nil, split))
+	hint := widget.NewLabel(i18n.T("mgr.hint"))
+	hint.Importance = widget.LowImportance
+	hint.SizeName = theme.SizeNameCaptionText
+	top := container.NewVBox(toolbar, widget.NewSeparator(), m.banner)
+	m.w.SetContent(container.NewBorder(top, hint, nil, nil, split))
+	m.addShortcuts()
 	m.syncSelection()
 	m.refresh()
 }
@@ -179,13 +211,21 @@ func (m *managerWindow) syncSelection() {
 		m.table.UnselectAll()
 		return
 	}
-	m.table.Select(widget.TableCellID{Row: row, Col: 0})
+	m.table.Select(widget.TableCellID{Row: row, Col: nameCol})
 }
 
 func (m *managerWindow) refresh() {
 	m.table.Refresh()
+	if len(m.status) == 0 && m.g.daemonErr == nil {
+		m.empty.Show()
+	} else {
+		m.empty.Hide()
+	}
 	s := findStatus(m.status, m.selected)
 	m.details.update(s)
+	idx := m.selectedIndex()
+	setEnabled(m.upBtn, s != nil && idx > 0)
+	setEnabled(m.downBtn, s != nil && idx >= 0 && idx < len(m.status)-1)
 	if s == nil {
 		m.title.SetText("")
 		for _, b := range []*widget.Button{m.connectBtn, m.disconnectBtn, m.editBtn, m.deleteBtn} {
@@ -209,8 +249,22 @@ func (m *managerWindow) refresh() {
 // (Table 既定の選択処理の代わりにセル自身がタップを受ける)
 type tableCell struct {
 	widget.Label
-	m   *managerWindow
-	row int
+	m        *managerWindow
+	row, col int
+}
+
+// handleCol is the drag handle column ("≡").
+const handleCol = 0
+
+// nameCol is the column that shows the selection highlight.
+const nameCol = 1
+
+// Cursor shows an up/down arrow over the drag handle.
+func (c *tableCell) Cursor() desktop.Cursor {
+	if c.col == handleCol {
+		return desktop.VResizeCursor
+	}
+	return desktop.DefaultCursor
 }
 
 func newTableCell(m *managerWindow) *tableCell {
@@ -271,18 +325,82 @@ func (c *tableCell) DragEnd() {
 	if from < 0 || from >= len(m.dragOrig) {
 		return
 	}
-	name := m.dragOrig[from].Name
 	if from == to {
 		return
 	}
-	m.g.call(func(ctx context.Context) error {
-		err := m.g.client.MoveProfile(ctx, name, to)
-		if err != nil {
-			// Put the rows back where the daemon has them
-			fyne.Do(func() { m.updateStatus(m.dragOrig) })
+	m.saveMove(m.dragOrig, from, to)
+}
+
+// moveSelected moves the selected profile up (-1) or down (+1).
+func (m *managerWindow) moveSelected(delta int) {
+	from := m.selectedIndex()
+	to := from + delta
+	if from < 0 || m.dragFrom >= 0 || to < 0 || to >= len(m.status) {
+		return
+	}
+	m.saveMove(m.status, from, to)
+}
+
+// saveMove shows the new order at once and asks the daemon to save it. If that fails, the rows
+// go back to the daemon's order and the error is shown in the window.
+func (m *managerWindow) saveMove(before []engine.Status, from, to int) {
+	name := before[from].Name
+	m.status = movedStatus(before, from, to)
+	m.selRow = -1
+	m.syncSelection()
+	m.refresh()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := m.g.client.MoveProfile(ctx, name, to); err != nil {
+			fyne.Do(func() {
+				m.updateStatus(before)
+				dialog.ShowError(err, m.w)
+			})
 		}
-		return err
-	})
+	}()
+}
+
+// selectedIndex is the row of the selected profile (-1 if none).
+func (m *managerWindow) selectedIndex() int {
+	for i, s := range m.status {
+		if s.Name == m.selected {
+			return i
+		}
+	}
+	return -1
+}
+
+// addShortcuts: Cmd+Up / Cmd+Down (Ctrl on Linux) move the selected profile, Cmd+Backspace deletes it.
+func (m *managerWindow) addShortcuts() {
+	c := m.w.Canvas()
+	c.AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyUp, Modifier: fyne.KeyModifierShortcutDefault}, func(fyne.Shortcut) { m.moveSelected(-1) })
+	c.AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyDown, Modifier: fyne.KeyModifierShortcutDefault}, func(fyne.Shortcut) { m.moveSelected(1) })
+	c.AddShortcut(&desktop.CustomShortcut{KeyName: fyne.KeyBackspace, Modifier: fyne.KeyModifierShortcutDefault}, func(fyne.Shortcut) { m.remove() })
+}
+
+// setDaemonError shows or hides the "cannot reach the daemon" banner.
+func (m *managerWindow) setDaemonError(err error) {
+	if err == nil {
+		if m.banner.Visible() {
+			m.banner.Hide()
+			m.refresh()
+		}
+		return
+	}
+	m.bannerText.SetText(i18n.T("mgr.noDaemon", err))
+	if !m.banner.Visible() {
+		m.banner.Show()
+		m.refresh()
+	}
+}
+
+func setEnabled(b *widget.Button, on bool) {
+	if on {
+		b.Enable()
+	} else {
+		b.Disable()
+	}
 }
 
 // movedStatus returns st with the row at from moved to to.
@@ -300,7 +418,7 @@ func movedStatus(st []engine.Status, from, to int) []engine.Status {
 
 func (m *managerWindow) selectRow(row int) {
 	if row >= 0 && row < len(m.status) {
-		m.table.Select(widget.TableCellID{Row: row, Col: 0})
+		m.table.Select(widget.TableCellID{Row: row, Col: nameCol})
 	}
 }
 
@@ -331,11 +449,18 @@ func (m *managerWindow) showContextMenu(pos fyne.Position) {
 	} else {
 		disconnect.Disabled = true
 	}
+	up := fyne.NewMenuItem(i18n.T("btn.moveUp"), func() { m.moveSelected(-1) })
+	down := fyne.NewMenuItem(i18n.T("btn.moveDown"), func() { m.moveSelected(1) })
+	idx := m.selectedIndex()
+	up.Disabled, down.Disabled = idx <= 0, idx < 0 || idx >= len(m.status)-1
 	menu := fyne.NewMenu("",
 		connect,
 		disconnect,
 		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem(i18n.T("tray.properties"), func() { m.g.openEditor(name) }),
+		up,
+		down,
+		fyne.NewMenuItemSeparator(),
 		fyne.NewMenuItem(i18n.T("btn.delete")+"…", m.remove),
 	)
 	widget.ShowPopUpMenuAtPosition(menu, m.w.Canvas(), pos)

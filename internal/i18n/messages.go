@@ -104,6 +104,9 @@ commands:
 	"mgr.infoTitle":     "Connection info: %s",
 	"mgr.deleteTitle":   "Delete",
 	"mgr.deleteConfirm": "Delete profile %q?",
+	"mgr.empty":         "No profiles yet. Click New to add one.",
+	"mgr.hint":          "Double-click a profile to connect or disconnect. Drag ≡ (or use Move Up / Move Down) to change the order.",
+	"mgr.noDaemon":      "Cannot reach the daemon: %v",
 	"col.name":          "Name",
 	"col.state":         "State",
 	"col.mode":          "Mode",
@@ -119,6 +122,8 @@ commands:
 	"btn.new":        "New",
 	"btn.properties": "Properties",
 	"btn.delete":     "Delete",
+	"btn.moveUp":     "Move Up",
+	"btn.moveDown":   "Move Down",
 	"btn.save":       "Save",
 	"btn.cancel":     "Cancel",
 	// プロパティ
@@ -202,6 +207,7 @@ commands:
 	// デーモンの起動・停止
 	"auth.startDaemon":       "resecon wants to start the VPN daemon.",
 	"err.daemonStillRunning": "The daemon did not stop",
+	"err.daemonOutdated":     "The daemon runs an older version of resecon than this app. Register it again with:\n\nsudo %s service install",
 	// 通知
 	"notify.connected":    "Connected to %s (%s)",
 	"notify.disconnected": "%s was disconnected: %s",

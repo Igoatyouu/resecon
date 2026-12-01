@@ -6,7 +6,9 @@ All notable changes to resecon are listed here. The format follows [Keep a Chang
 
 ### Added
 
-- Drag a profile up or down in the connection manager to change the order of the profiles. The menu bar and `resecon status` use the same order, which is saved in the config file. Connections are not interrupted.
+- Change the order of the profiles in the connection manager: drag a row (by its ≡ handle or anywhere in it), use **Move Up** / **Move Down** in the toolbar or the right-click menu, or press Cmd+↑ / Cmd+↓. The menu bar and `resecon status` use the same order, which is saved in the config file. Connections are not interrupted.
+- Connection manager: a message when there is no profile yet, a banner when the daemon cannot be reached, a hint line about double-click and reordering, and Cmd+Backspace to delete a profile.
+- If the daemon runs an older version than the app, the app says so and shows the command that updates it, instead of failing silently.
 
 ### Changed
 

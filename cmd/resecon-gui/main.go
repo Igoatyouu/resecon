@@ -228,6 +228,9 @@ func (g *gui) traySignature() string {
 
 // render はトレイのメニューとアイコンを作り直す (内容が変わったときだけ)。
 func (g *gui) render() {
+	if g.manager != nil {
+		g.manager.setDaemonError(g.daemonErr)
+	}
 	sig := g.traySignature()
 	if sig == g.traySig {
 		return

@@ -32,13 +32,30 @@ Opening the app from Launchpad or Finder opens the connection manager. Opening i
 
 | Area | Shows |
 |---|---|
-| Toolbar | **Connect**, **Disconnect**, **New**, **Properties** and **Delete** for the selected profile |
-| Table | State, mode, server, hub, IP address, data received and sent, uptime. Refreshed every 2 seconds |
+| Toolbar | **Connect**, **Disconnect**, **New**, **Properties**, **Delete**, **Move Up** and **Move Down** for the selected profile |
+| Table | A drag handle (≡), then state, mode, server, hub, IP address, data received and sent, uptime. Refreshed every 2 seconds |
 | Bottom pane | Gateway, DNS, virtual interface, SOCKS5 address, port forwards, session, server build, packet counts |
 
 Double-click a profile to connect it, or to disconnect it if it is connected. Right-click a row for the same actions as the toolbar.
 
-Drag a profile up or down to change the order of the profiles. The menu bar and `resecon status` use the same order, which is saved in the config file. Moving a profile does not interrupt its connection.
+If the daemon cannot be reached, a banner at the top of the window says why.
+
+### Changing the order of the profiles
+
+The order of the connection manager is also the order of the menu bar and of `resecon status`. It is saved in the config file, and moving a profile does not interrupt its connection.
+
+- Drag a row by its handle (≡), or anywhere in the row, and drop it where you want it.
+- Or select a profile and click **Move Up** or **Move Down**, or use the same items in the right-click menu.
+- Or press Cmd+↑ / Cmd+↓ (Ctrl on Linux).
+
+### Keyboard shortcuts
+
+| Keys | Does |
+|---|---|
+| Cmd+↑ / Cmd+↓ | Move the selected profile up or down |
+| Cmd+Backspace | Delete the selected profile (asks first) |
+
+On Linux, use Ctrl instead of Cmd.
 
 ## Creating and editing profiles
 

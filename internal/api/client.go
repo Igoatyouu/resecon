@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -65,6 +66,10 @@ func (c *Client) doBody(ctx context.Context, method, path string, in, out any) e
 		var e errorBody
 		if json.NewDecoder(resp.Body).Decode(&e) == nil && e.Error != "" {
 			return errors.New(e.Error)
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			// The daemon does not know this request: it runs an older resecon than this client
+			return i18n.Errorf("err.daemonOutdated", reseconPath())
 		}
 		return fmt.Errorf("daemon: %s", resp.Status)
 	}
@@ -162,4 +167,16 @@ func (c *Client) Events(ctx context.Context, fn func([]engine.Status)) error {
 		}
 	}
 	return sc.Err()
+}
+
+// reseconPath is the resecon command next to this executable (inside resecon.app for the GUI),
+// or "resecon" if there is none.
+func reseconPath() string {
+	if exe, err := os.Executable(); err == nil {
+		p := filepath.Join(filepath.Dir(exe), "resecon")
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	return "resecon"
 }

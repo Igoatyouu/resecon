@@ -3,6 +3,7 @@
 Start with the daemon log: it says why a connection failed. See [Logs](daemon.md#logs).
 
 - [The app says "Cannot reach the daemon"](#the-app-says-cannot-reach-the-daemon)
+- [The daemon runs an older version of resecon than this app](#the-daemon-runs-an-older-version-of-resecon-than-this-app)
 - [Permission denied on the control socket](#permission-denied-on-the-control-socket)
 - [tls handshake / certificate errors](#tls-handshake--certificate-errors)
 - [server error 9 (authentication failed)](#server-error-9-authentication-failed)
@@ -28,6 +29,17 @@ Linux:
 sudo resecon service install
 systemctl status resecon
 ```
+
+## The daemon runs an older version of resecon than this app
+
+The app was updated but the daemon still runs the previous version, so it does not understand a new request. Register the daemon again:
+
+```sh
+sudo /Applications/resecon.app/Contents/MacOS/resecon service install   # macOS
+sudo resecon service install                                             # Linux
+```
+
+The in-app update does this for you; it happens after updating by hand or with `brew upgrade --greedy`.
 
 ## Permission denied on the control socket
 
