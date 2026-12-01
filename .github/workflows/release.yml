@@ -170,3 +170,47 @@ jobs:
           fail_on_unmatched_files: true
           prerelease: ${{ steps.relflags.outputs.prerelease }}
           make_latest: ${{ steps.relflags.outputs.make_latest }}
+
+      # Homebrew: write the cask and formula for this version to Igoatyouu/homebrew-tap.
+      # Needs the HOMEBREW_TAP_DEPLOY_KEY secret (a deploy key with write access on the tap).
+      # Pre-releases are not published there.
+      - name: Homebrew tap enabled?
+        id: tap
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
+        run: |
+          if [ "${{ steps.relflags.outputs.prerelease }}" = "true" ]; then
+            echo "::notice::pre-release: the Homebrew tap is not updated"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::HOMEBREW_TAP_DEPLOY_KEY is not set: the Homebrew tap is not updated"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.tap.outputs.enabled == 'true'
+        with:
+          repository: Igoatyouu/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Update the Homebrew tap
+        if: steps.tap.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          src/packaging/homebrew/generate.sh "$tag" dist tap
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/resecon.rb Formula/resecon.rb README.md
+          if git diff --cached --quiet; then
+            echo "tap already up to date"
+            exit 0
+          fi
+          git commit -m "resecon ${tag#v}"
+          git push

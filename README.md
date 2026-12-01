@@ -27,6 +27,19 @@ resecon connects to a SoftEther VPN Server (4.x and 5.x) either as a **virtual n
 
 Requires macOS 12 or later on Apple Silicon.
 
+#### With Homebrew
+
+```sh
+brew tap igoatyouu/tap
+brew trust igoatyouu/tap
+brew install --cask resecon
+sudo "$(brew --prefix)/bin/resecon" service install
+```
+
+The last command registers the VPN daemon and asks for your password. `brew trust` is needed once: Homebrew does not load third-party taps you have not approved.
+
+#### From the release
+
 1. Download `resecon-<version>-macos-arm64.zip` from the [latest release](https://github.com/Igoatyouu/resecon/releases/latest).
 2. Double-click the zip to extract it, and move `resecon.app` to `/Applications`.
 3. resecon is not notarized by Apple. The first time, right-click `resecon.app` in Finder and choose **Open**. Or run:
@@ -52,10 +65,21 @@ Requires macOS 12 or later on Apple Silicon.
 
 Requires `amd64` or `arm64`, systemd, and systemd-resolved (`resolvectl`) for VPN DNS.
 
-1. Download the archive for your CPU from the [latest release](https://github.com/Igoatyouu/resecon/releases/latest) and install the binary. For example, for version 0.5.0 on `amd64`:
+#### With Homebrew
+
+```sh
+brew tap igoatyouu/tap
+brew trust igoatyouu/tap
+brew install resecon
+sudo "$(brew --prefix)/bin/resecon" service install
+```
+
+#### From the release
+
+1. Download the archive for your CPU from the [latest release](https://github.com/Igoatyouu/resecon/releases/latest) and install the binary. For example, for version 0.5.1 on `amd64`:
 
    ```sh
-   VERSION=v0.5.0 ARCH=amd64
+   VERSION=v0.5.1 ARCH=amd64
    curl -LO https://github.com/Igoatyouu/resecon/releases/download/$VERSION/resecon-$VERSION-linux-$ARCH.zip
    unzip resecon-$VERSION-linux-$ARCH.zip resecon
    sudo install -m 755 resecon /usr/local/bin/resecon
@@ -112,17 +136,32 @@ The tray app is not part of the Linux release. [Build it from source](docs/devel
 
 resecon checks this repository for a new release when it starts and once a day. When there is one, it offers it in the connection manager: click **Install and Restart**. Nothing is downloaded or installed without your confirmation. [Updates](docs/updates.md) explains what is checked and how to turn it off.
 
+This is the same with Homebrew: the app updates itself, so `brew upgrade` leaves it alone, as it does for other apps that update themselves.
+
 ### Linux
 
-Install the new binary as in [Installation](#linux), then register the daemon again so it runs the new version:
+With Homebrew:
 
 ```sh
-sudo resecon service install
+brew upgrade resecon
+sudo "$(brew --prefix)/bin/resecon" service install
 ```
+
+From the release: install the new binary as in [Installation](#linux), then run `sudo resecon service install`.
+
+`service install` makes the daemon run the new version. See [Daemon](docs/daemon.md#why-the-daemon-runs-its-own-copy-of-resecon) for why it is needed.
 
 ## Uninstalling
 
 ### macOS
+
+With Homebrew (`--zap` also deletes your profiles and settings):
+
+```sh
+brew uninstall --cask --zap resecon
+```
+
+From the release:
 
 ```sh
 sudo /Applications/resecon.app/Contents/MacOS/resecon service uninstall
@@ -134,7 +173,9 @@ sudo rm -rf /etc/resecon /usr/local/bin/resecon
 
 ```sh
 sudo resecon service uninstall
-sudo rm -rf /usr/local/bin/resecon /etc/resecon
+brew uninstall resecon               # with Homebrew
+sudo rm -f /usr/local/bin/resecon    # from the release
+sudo rm -rf /etc/resecon
 ```
 
 `/etc/resecon` holds your profiles and passwords: keep it if you plan to reinstall.

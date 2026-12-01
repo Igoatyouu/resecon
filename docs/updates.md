@@ -1,6 +1,7 @@
 # Updates
 
 - [macOS: in-app updates](#macos-in-app-updates)
+- [Installed with Homebrew](#installed-with-homebrew)
 - [What an update checks before installing](#what-an-update-checks-before-installing)
 - [What it trusts](#what-it-trusts)
 - [Privacy](#privacy)
@@ -33,6 +34,14 @@ Nothing is downloaded before you click **Install and Restart**. Installing:
 **Check for Updates…** in the menu checks at once, even for a version you skipped. Untick **Check for Updates Automatically** to stop the automatic checks.
 
 On Linux, the app only links to the release page.
+
+### Installed with Homebrew
+
+The Homebrew cask declares that resecon updates itself (`auto_updates`), so the in-app update is the way to update, and `brew upgrade` skips resecon. `brew outdated` may still show the version Homebrew installed: that is expected for apps that update themselves.
+
+`brew upgrade --greedy` would update it through Homebrew instead; then run `sudo "$(brew --prefix)/bin/resecon" service install` so the daemon runs the new version.
+
+On Linux, the Homebrew formula is updated with `brew upgrade resecon`, followed by `sudo "$(brew --prefix)/bin/resecon" service install`.
 
 ## What an update checks before installing
 

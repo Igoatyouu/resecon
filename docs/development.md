@@ -116,6 +116,15 @@ Releases are built by [`.github/workflows/release.yml`](../.github/workflows/rel
    gh workflow run Release --repo Igoatyouu/resecon -f tag=v1.2.3
    ```
 
+For a release that is not a pre-release, the workflow also writes the Homebrew cask and formula of that version to [Igoatyouu/homebrew-tap](https://github.com/Igoatyouu/homebrew-tap), with [`packaging/homebrew/generate.sh`](../packaging/homebrew/generate.sh). It pushes with the deploy key stored in the `HOMEBREW_TAP_DEPLOY_KEY` secret; without the secret, the tap is left unchanged and the workflow prints a warning. Change the recipes in `generate.sh`, never in the tap.
+
+To check the recipes locally:
+
+```sh
+packaging/homebrew/generate.sh v1.2.3 <dir with the release zips> /tmp/tap
+brew style /tmp/tap/Casks/resecon.rb /tmp/tap/Formula/resecon.rb
+```
+
 The release contains:
 
 | File | Contents |

@@ -2,6 +2,13 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.1] - 2026-12-01
+
+### Added
+
+- Homebrew packages in [Igoatyouu/homebrew-tap](https://github.com/Igoatyouu/homebrew-tap): `brew install --cask resecon` on macOS, `brew install resecon` on Linux. The release workflow updates them for every release. See the [installation steps](https://github.com/Igoatyouu/resecon#installation).
+- Up-to-date screenshots in the documentation.
+
 ## [0.5.0] - 2026-12-01
 
 First release of resecon, the fork of [secon](https://github.com/mikuta0407/secon) 0.2.0.
@@ -30,4 +37,5 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.5.1]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.1
 [0.5.0]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.0
