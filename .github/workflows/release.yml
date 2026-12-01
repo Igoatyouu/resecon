@@ -1,7 +1,7 @@
 name: Release
 
 # v* タグの push (または手動実行) で macOS (arm64) / Linux (amd64, arm64) の
-# バイナリを作り GitHub Release に公開する。macOS の tarball には resecon.app も入る。
+# バイナリを作り GitHub Release に公開する。macOS の zip には resecon.app も入る。
 # -rc.N で終わるタグはプレリリース。
 on:
   push:
@@ -78,10 +78,11 @@ jobs:
         run: |
           set -euo pipefail
           tag="${{ github.event.inputs.tag || github.ref_name }}"
-          asset="resecon-${tag}-${{ matrix.name }}.tar.gz"
+          asset="resecon-${tag}-${{ matrix.name }}.zip"
           cp LICENSE NOTICE README.md out/
-          tar -czf "$asset" -C out .
-          tar -tzf "$asset"
+          # -y keeps symlinks, -X drops extra attributes; Unix permissions (executable bits) are kept
+          (cd out && zip -r -y -X "../$asset" .)
+          unzip -l "$asset"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4

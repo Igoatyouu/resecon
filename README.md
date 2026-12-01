@@ -9,7 +9,7 @@ resecon is a fork of [secon](https://github.com/mikuta0407/secon) by mikuta0407.
 
 ## Quick start (about 5 minutes)
 
-1. Install (macOS, Apple Silicon): download `resecon-<version>-macos-arm64.tar.gz` from the [releases](https://github.com/Igoatyouu/resecon/releases), extract it and move `resecon.app` to `/Applications`. The app is ad-hoc signed, not notarized: the first time, right-click it and choose **Open** (or run `xattr -dr com.apple.quarantine /Applications/resecon.app`). Linux: extract the `linux-amd64` / `linux-arm64` archive and put `resecon` in your `PATH`.
+1. Install (macOS, Apple Silicon): download `resecon-<version>-macos-arm64.zip` from the [releases](https://github.com/Igoatyouu/resecon/releases), unzip it (double-click) and move `resecon.app` to `/Applications`. The app is ad-hoc signed, not notarized: the first time, right-click it and choose **Open** (or run `xattr -dr com.apple.quarantine /Applications/resecon.app`). Linux: unzip the `linux-amd64` / `linux-arm64` archive (`unzip resecon-<version>-linux-amd64.zip`) and put `resecon` in your `PATH`.
 2. Register the daemon: `sudo /Applications/resecon.app/Contents/MacOS/resecon service install` (Linux: `sudo resecon service install`)
 3. Add a profile: open **resecon** from Launchpad (Linux: run `resecon-gui`), click **New** in the connection manager. For a RADIUS or NT domain account, tick **RADIUS / NT domain authentication**
 4. Connect: double-click the profile, click **Connect**, or run `resecon connect <profile>`
