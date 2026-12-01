@@ -8,9 +8,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/api"
-	"github.com/mikuta0407/secon/internal/engine"
-	"github.com/mikuta0407/secon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/api"
+	"github.com/Igoatyouu/resecon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/i18n"
 )
 
 func client() *api.Client { return api.NewClient(api.ClientSocket()) }
@@ -87,7 +87,7 @@ func dash(s string) string {
 
 func runConnect(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: secon connect <profile>")
+		return fmt.Errorf("usage: resecon connect <profile>")
 	}
 	c, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -134,7 +134,7 @@ func runConnect(args []string) error {
 
 func runDisconnect(args []string) error {
 	if len(args) != 1 {
-		return fmt.Errorf("usage: secon disconnect <profile>")
+		return fmt.Errorf("usage: resecon disconnect <profile>")
 	}
 	c, cancel := ctx()
 	defer cancel()

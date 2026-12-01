@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/forward"
+	"github.com/Igoatyouu/resecon/internal/forward"
 )
 
 // Dialer は宛先への接続手段 (VPN 側)。

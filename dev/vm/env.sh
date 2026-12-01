@@ -1,6 +1,6 @@
 # 開発用 VM 環境の共通設定。他スクリプトから source する。
 DEV_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-STATE_DIR=${SECON_DEV_STATE:-$HOME/.cache/secon-dev}
+STATE_DIR=${RESECON_DEV_STATE:-$HOME/.cache/resecon-dev}
 mkdir -p "$STATE_DIR"
 
 # Lima VM の vzNAT 側 IPv4 (lima0)

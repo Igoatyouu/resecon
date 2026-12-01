@@ -12,9 +12,9 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/engine"
-	"github.com/mikuta0407/secon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/i18n"
 )
 
 // profileEditor は 1 つの接続設定のプロパティウィンドウ (SoftEther クライアントの「接続設定のプロパティ」相当)。

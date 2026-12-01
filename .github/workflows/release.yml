@@ -1,7 +1,7 @@
 name: Release
 
 # v* タグの push (または手動実行) で macOS (arm64) / Linux (amd64, arm64) の
-# バイナリを作り GitHub Release に公開する。macOS の tarball には secon.app も入る。
+# バイナリを作り GitHub Release に公開する。macOS の tarball には resecon.app も入る。
 # -rc.N で終わるタグはプレリリース。
 on:
   push:
@@ -64,13 +64,13 @@ jobs:
             # macOS の CLI はソケット起動 (launch_activate_socket) のため cgo が要る
             cgo=1
           fi
-          CGO_ENABLED=$cgo go build -trimpath -ldflags "-s -w -X main.version=${tag#v}" -o out/secon ./cmd/secon
+          CGO_ENABLED=$cgo go build -trimpath -ldflags "-s -w -X main.version=${tag#v}" -o out/resecon ./cmd/resecon
           if [ "${{ matrix.gui }}" = "true" ]; then
-            CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o out/secon-gui ./cmd/secon-gui
-            # Launchpad から起動できる secon.app (Homebrew Cask が /Applications に入れる)
-            packaging/macos/build-app.sh out/secon-gui out/secon "${tag#v}" out
+            CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o out/resecon-gui ./cmd/resecon-gui
+            # Launchpad から起動できる resecon.app
+            packaging/macos/build-app.sh out/resecon-gui out/resecon "${tag#v}" out
           fi
-          ./out/secon version || true
+          ./out/resecon version || true
 
       - name: Package
         id: package
@@ -78,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           tag="${{ github.event.inputs.tag || github.ref_name }}"
-          asset="secon-${tag}-${{ matrix.name }}.tar.gz"
+          asset="resecon-${tag}-${{ matrix.name }}.tar.gz"
           cp LICENSE NOTICE README.md out/
           tar -czf "$asset" -C out .
           tar -tzf "$asset"

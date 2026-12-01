@@ -1,5 +1,5 @@
-/secon
-/secon-gui
+/resecon
+/resecon-gui
 /dist/
 *.pcap
 .DS_Store

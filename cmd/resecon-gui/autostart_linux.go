@@ -11,7 +11,12 @@ func autostartPath() string {
 	if err != nil {
 		dir = filepath.Join(os.Getenv("HOME"), ".config")
 	}
-	return filepath.Join(dir, "autostart", "secon-gui.desktop")
+	return filepath.Join(dir, "autostart", "resecon-gui.desktop")
+}
+
+// legacyAutostartPath is the login item of secon (see migrateAutostart).
+func legacyAutostartPath() string {
+	return filepath.Join(filepath.Dir(autostartPath()), "secon-gui.desktop")
 }
 
 func autostartEnabled() bool {
@@ -34,7 +39,7 @@ func setAutostart(on bool) error {
 	}
 	desktop := fmt.Sprintf(`[Desktop Entry]
 Type=Application
-Name=secon
+Name=resecon
 Comment=SoftEther VPN compatible client
 Exec="%s" %s
 Icon=network-vpn

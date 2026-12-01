@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=secon
+Name=resecon
 GenericName=VPN Client
 Comment=SoftEther VPN compatible client
-Exec=secon-gui
-Icon=secon
+Exec=resecon-gui
+Icon=resecon
 Terminal=false
 Categories=Network;
 StartupNotify=false

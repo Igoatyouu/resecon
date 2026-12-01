@@ -21,7 +21,7 @@ const (
 )
 
 const (
-	clientStr = "secon SoftEther Compatible Client"
+	clientStr = "resecon SoftEther Compatible Client"
 	// 公式の安定版クライアント (4.42 build 9798) と同じ値を名乗る。5.x 系の build 番号 (5187 など) は
 	// 4.x 系より小さく、HUB の ClientMinimumRequiredBuild や build 6560 未満を拒否する
 	// ポリシー (NoSavePassword / AutoDisconnect) に ERR_VERSION_INVALID で弾かれる

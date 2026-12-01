@@ -11,8 +11,8 @@ import (
 	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
-	"github.com/mikuta0407/secon/internal/engine"
-	"github.com/mikuta0407/secon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/i18n"
 )
 
 // managerWindow は SoftEther VPN Client マネージャ風の接続一覧 (メイン画面)。

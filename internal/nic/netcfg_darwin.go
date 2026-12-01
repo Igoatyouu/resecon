@@ -162,6 +162,12 @@ func setDNS(key string, servers []netip.Addr, domains []string, all bool) error 
 	if len(match) == 0 {
 		return errors.New("no search domain from DHCP; set nic.dns_domains or default_gateway")
 	}
+	// The script goes to scutil as root: one bad character would let a domain add commands
+	for _, d := range append(append([]string{}, match...), domains...) {
+		if strings.ContainsFunc(d, func(r rune) bool { return r <= ' ' || r == '"' || r == '\\' || r > '~' }) {
+			return fmt.Errorf("invalid DNS domain %q", d)
+		}
+	}
 	var b strings.Builder
 	b.WriteString("d.init\n")
 	b.WriteString("d.add ServerAddresses *")
@@ -195,22 +201,26 @@ func scutil(script string) error {
 	return nil
 }
 
-const dnsKeyPrefix = "State:/Network/Service/secon-"
+const (
+	dnsKeyPrefix       = "State:/Network/Service/resecon-"
+	legacyDNSKeyPrefix = "State:/Network/Service/secon-"
+)
 
 // CleanupStale は前回の異常終了で残った DNS 設定を消す。デーモン起動時に呼ぶ。
 // (default_gateway 時の DNS 設定が残ると、すべての名前解決が届かない VPN 側 DNS に向いたままになる)
 func CleanupStale(logf func(string, ...any)) {
 	cmd := exec.Command("scutil")
-	cmd.Stdin = strings.NewReader("list State:/Network/Service/secon-.*\n")
+	// secon (the project resecon was forked from) used the same keys with its own prefix
+	cmd.Stdin = strings.NewReader("list State:/Network/Service/(re)?secon-.*\n")
 	out, err := cmd.Output()
 	if err != nil {
 		return
 	}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
-		// 形式: "  subKey [0] = State:/Network/Service/secon-utun4/DNS"
+		// 形式: "  subKey [0] = State:/Network/Service/resecon-utun4/DNS"
 		_, key, ok := strings.Cut(sc.Text(), "= ")
-		if !ok || !strings.HasPrefix(key, dnsKeyPrefix) {
+		if !ok || !(strings.HasPrefix(key, dnsKeyPrefix) || strings.HasPrefix(key, legacyDNSKeyPrefix)) {
 			continue
 		}
 		if err := scutil("remove " + key + "\n"); err == nil {

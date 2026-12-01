@@ -1,4 +1,4 @@
-// secon-gui はメニューバー (トレイ) 常駐の GUI。デーモンの API を操作するだけ。
+// resecon-gui はメニューバー (トレイ) 常駐の GUI。デーモンの API を操作するだけ。
 package main
 
 import (
@@ -14,10 +14,10 @@ import (
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/driver/desktop"
 
-	"github.com/mikuta0407/secon/internal/api"
-	"github.com/mikuta0407/secon/internal/engine"
-	"github.com/mikuta0407/secon/internal/i18n"
-	"github.com/mikuta0407/secon/internal/service"
+	"github.com/Igoatyouu/resecon/internal/api"
+	"github.com/Igoatyouu/resecon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/service"
 )
 
 const (
@@ -62,15 +62,16 @@ func main() {
 	if err != nil {
 		log.Printf("single instance: %v", err)
 	}
+	migrateAutostart()
 
-	a := app.NewWithID("io.github.mikuta0407.secon")
+	a := app.NewWithID("io.github.igoatyouu.resecon")
 	a.Settings().SetTheme(newCompactTheme())
 	desk, ok := a.(desktop.App)
 	if !ok {
 		log.Fatal("system tray is not supported on this platform")
 	}
-	g := &gui{app: a, desk: desk, client: api.NewClient(daemonSocket()), menu: fyne.NewMenu("secon"), poll: make(chan struct{}, 1), editors: map[string]*profileEditor{}, opening: map[string]bool{}}
-	// 起動中にアプリをもう一度開いた (Launchpad 等) / 別の secon-gui が起動された → 接続マネージャを出す
+	g := &gui{app: a, desk: desk, client: api.NewClient(daemonSocket()), menu: fyne.NewMenu("resecon"), poll: make(chan struct{}, 1), editors: map[string]*profileEditor{}, opening: map[string]bool{}}
+	// 起動中にアプリをもう一度開いた (Launchpad 等) / 別の resecon-gui が起動された → 接続マネージャを出す
 	onReopen = func() { fyne.Do(g.openManager) }
 	if instance != nil {
 		go serveInstance(instance, func() { fyne.Do(g.openManager) })
@@ -195,9 +196,9 @@ func (g *gui) notifyChanges(next []engine.Status) {
 		}
 		switch {
 		case s.State == engine.StateConnected:
-			g.app.SendNotification(fyne.NewNotification("secon", i18n.T("notify.connected", s.Name, s.Address)))
+			g.app.SendNotification(fyne.NewNotification("resecon", i18n.T("notify.connected", s.Name, s.Address)))
 		case p == engine.StateConnected && s.State == engine.StateReconnecting:
-			g.app.SendNotification(fyne.NewNotification("secon", i18n.T("notify.disconnected", s.Name, s.Error)))
+			g.app.SendNotification(fyne.NewNotification("resecon", i18n.T("notify.disconnected", s.Name, s.Error)))
 		}
 	}
 }
@@ -337,7 +338,7 @@ func (g *gui) profileMenu(s engine.Status) *fyne.Menu {
 // toggleAutostart はログイン時の自動起動を切り替える。
 func (g *gui) toggleAutostart() {
 	if err := setAutostart(!autostartEnabled()); err != nil {
-		g.app.SendNotification(fyne.NewNotification("secon", err.Error()))
+		g.app.SendNotification(fyne.NewNotification("resecon", err.Error()))
 	}
 	g.render()
 }
@@ -361,7 +362,7 @@ func (g *gui) call(f func(ctx context.Context) error) {
 		defer cancel()
 		if err := f(ctx); err != nil {
 			fyne.Do(func() {
-				g.app.SendNotification(fyne.NewNotification("secon", err.Error()))
+				g.app.SendNotification(fyne.NewNotification("resecon", err.Error()))
 			})
 		}
 	}()
@@ -392,7 +393,7 @@ func (g *gui) openEditor(name string) {
 		fyne.Do(func() {
 			delete(g.opening, name)
 			if err != nil {
-				g.app.SendNotification(fyne.NewNotification("secon", err.Error()))
+				g.app.SendNotification(fyne.NewNotification("resecon", err.Error()))
 				return
 			}
 			if e, ok := g.editors[name]; ok {

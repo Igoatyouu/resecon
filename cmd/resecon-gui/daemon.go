@@ -10,16 +10,16 @@ import (
 
 	"fyne.io/fyne/v2"
 
-	"github.com/mikuta0407/secon/internal/api"
-	"github.com/mikuta0407/secon/internal/i18n"
-	"github.com/mikuta0407/secon/internal/service"
+	"github.com/Igoatyouu/resecon/internal/api"
+	"github.com/Igoatyouu/resecon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/service"
 )
 
 // daemonKind は GUI から起動・停止するデーモンの種類。
 type daemonKind int
 
 const (
-	daemonNone   daemonKind = iota // 操作しない (未登録・SECON_SOCKET 指定など)
+	daemonNone   daemonKind = iota // 操作しない (未登録・RESECON_SOCKET 指定など)
 	daemonUser                     // ユーザデーモン: 起動も停止もそのまま行える
 	daemonSystem                   // システムデーモン: 停止は API、起動は管理者認証
 )
@@ -28,7 +28,7 @@ const (
 // (デーモンが止まっている間に起動した GUI が、後から起動したデーモンに繋がれるように)。
 func daemonSocket() string {
 	s := api.ClientSocket()
-	if os.Getenv("SECON_SOCKET") != "" || reachable(s) {
+	if os.Getenv("RESECON_SOCKET") != "" || reachable(s) {
 		return s
 	}
 	switch {
@@ -52,7 +52,7 @@ func reachable(socket string) bool {
 
 // daemonKind は GUI が繋いでいるデーモンの種類を、ソケットと登録の有無から決める。
 func (g *gui) daemonKind() daemonKind {
-	if os.Getenv("SECON_SOCKET") != "" {
+	if os.Getenv("RESECON_SOCKET") != "" {
 		return daemonNone
 	}
 	switch g.client.Socket {
@@ -117,7 +117,7 @@ func (g *gui) runDaemonOp(quit bool, op func() error) {
 			switch {
 			case errors.Is(err, service.ErrCanceled):
 			case err != nil:
-				g.app.SendNotification(fyne.NewNotification("secon", err.Error()))
+				g.app.SendNotification(fyne.NewNotification("resecon", err.Error()))
 			case quit:
 				g.app.Quit()
 				return

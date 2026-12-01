@@ -1,23 +1,26 @@
-secon
-Copyright 2026 mikuta0407
+resecon
+Copyright 2026 mikuta0407 (secon, https://github.com/mikuta0407/secon)
+Modifications copyright 2026 Igoatyouu
+
+resecon is a fork of secon. The changes made in this fork are recorded in its git history.
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 SoftEther VPN protocol compatibility
 ------------------------------------
-secon is an independent, compatible implementation of the SoftEther VPN client
+resecon is an independent, compatible implementation of the SoftEther VPN client
 protocol. It does not contain source code from SoftEther VPN. The protocol was
 implemented by studying the SoftEther VPN source code
 (https://github.com/SoftEtherVPN/SoftEtherVPN, Apache License 2.0);
 docs/PROTOCOL.md summarizes that protocol and cites the relevant source files.
 
-secon is not affiliated with, endorsed by, or sponsored by the SoftEther VPN
+resecon is not affiliated with, endorsed by, or sponsored by the SoftEther VPN
 Project, SoftEther Corporation, or the University of Tsukuba.
 "SoftEther" is used only to describe protocol compatibility.
 
 Third-party components
 ----------------------
-secon depends on third-party Go modules under their own licenses, including:
+resecon depends on third-party Go modules under their own licenses, including:
   - gVisor (Apache-2.0)
   - Fyne (BSD-3-Clause)
   - github.com/insomniacslk/dhcp (BSD-3-Clause)

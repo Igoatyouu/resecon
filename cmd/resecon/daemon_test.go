@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/mikuta0407/secon/internal/config"
-	"github.com/mikuta0407/secon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/engine"
 )
 
 // API から保存しても、手で追加してまだ reload していない接続設定が消えないこと。

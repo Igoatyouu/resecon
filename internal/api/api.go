@@ -11,7 +11,7 @@ import (
 )
 
 // SystemSocket は root で動くデーモンのソケット。
-const SystemSocket = "/var/run/secon.sock"
+const SystemSocket = "/var/run/resecon.sock"
 
 // DefaultSocket はこのプロセスの権限での既定ソケットパス。
 func DefaultSocket() string {
@@ -24,19 +24,19 @@ func DefaultSocket() string {
 // UserSocket は一般ユーザで動くデーモン (SOCKS モードのみ) のソケット。
 func UserSocket() string {
 	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
-		return filepath.Join(d, "secon.sock")
+		return filepath.Join(d, "resecon.sock")
 	}
 	d, err := os.UserCacheDir()
 	if err != nil {
 		d = os.TempDir()
 	}
-	return filepath.Join(d, "secon", "secon.sock")
+	return filepath.Join(d, "resecon", "resecon.sock")
 }
 
 // ClientSocket は CLI / GUI が接続するソケットを決める。
-// $SECON_SOCKET → システムデーモン → ユーザデーモン の順。
+// $RESECON_SOCKET → システムデーモン → ユーザデーモン の順。
 func ClientSocket() string {
-	if s := os.Getenv("SECON_SOCKET"); s != "" {
+	if s := os.Getenv("RESECON_SOCKET"); s != "" {
 		return s
 	}
 	if _, err := os.Stat(SystemSocket); err != nil {

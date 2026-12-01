@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mikuta0407/secon/internal/api"
+	"github.com/Igoatyouu/resecon/internal/api"
 )
 
 func plistPath(user bool) string {
@@ -33,9 +33,9 @@ func domain(user bool) string {
 func logPath(user bool) string {
 	if user {
 		home, _ := os.UserHomeDir()
-		return filepath.Join(home, "Library", "Logs", "secon.log")
+		return filepath.Join(home, "Library", "Logs", "resecon.log")
 	}
-	return "/var/log/secon.log"
+	return "/var/log/resecon.log"
 }
 
 func loaded(user bool) bool {
@@ -110,7 +110,7 @@ func Install(o Options) (string, error) {
 }
 
 // systemPlist はシステムデーモンの plist。常駐させず、launchd が制御ソケットを待ち受けて
-// 最初の接続 (GUI の起動や secon コマンド) でデーモンを起動する。API で停止されたデーモンは
+// 最初の接続 (GUI の起動や resecon コマンド) でデーモンを起動する。API で停止されたデーモンは
 // そのまま終了し (KeepAlive なし)、次の接続でまた起動される。
 // ソケットは root:gid、0660 (SockPathMode は 10 進数で書く)。
 func systemPlist(exe, config, log string, gid int) string {
@@ -216,4 +216,27 @@ func StartSystem(prompt string) error {
 
 func appleScriptString(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// SystemBinary is where 'resecon service install' copies the executable the root daemon runs
+// (see InstallBinary). /Library/PrivilegedHelperTools is the usual place for root helpers.
+const SystemBinary = "/Library/PrivilegedHelperTools/" + Label
+
+// RemoveLegacy stops and removes the launchd job secon registered (system, or the user's with
+// user) and returns the plist it removed, or "" if there was none.
+func RemoveLegacy(user bool) (string, error) {
+	target := domain(user) + "/" + legacyLabel
+	if exec.Command("launchctl", "print", target).Run() == nil {
+		if err := run("launchctl", "bootout", target); err != nil {
+			return "", err
+		}
+	}
+	path := filepath.Join(filepath.Dir(plistPath(user)), legacyLabel+".plist")
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return path, nil
 }

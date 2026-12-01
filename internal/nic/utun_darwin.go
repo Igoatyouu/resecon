@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/mikuta0407/secon/internal/l2"
+	"github.com/Igoatyouu/resecon/internal/l2"
 )
 
 const (
