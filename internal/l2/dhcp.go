@@ -233,7 +233,12 @@ func leaseFromAck(ack *dhcpv4.DHCPv4) (*Lease, error) {
 	}
 	bits := 24
 	if m := ack.SubnetMask(); m != nil {
-		bits, _ = m.Size()
+		// Size is 0, 0 for a mask that is not a run of ones (255.0.255.0): that is not /0
+		ones, size := m.Size()
+		if size != 32 {
+			return nil, fmt.Errorf("dhcp: invalid subnet mask %v", net.IP(m))
+		}
+		bits = ones
 	}
 	l := &Lease{IP: netip.PrefixFrom(ip, bits), Acquired: time.Now()}
 	if rs := ack.Router(); len(rs) > 0 {

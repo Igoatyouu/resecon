@@ -19,5 +19,6 @@ const SystemBinary = ""
 
 func InstallBinary(src string) (string, error) { return "", errUnsupported }
 func RemoveBinary() error                      { return errUnsupported }
+func CheckRootOnly(path string) error          { return errUnsupported }
 
 func RemoveLegacy(user bool) (string, error) { return "", nil }

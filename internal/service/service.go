@@ -21,6 +21,9 @@ type Options struct {
 	User       bool   // true ならユーザ単位 (SOCKS モードのみ・root 不要)
 	Executable string // 空なら自動 (Homebrew のシンボリックリンクを優先)
 	Config     string // 設定ファイル
+	// Group may use the system daemon's socket ([api] group of the config file). macOS: launchd
+	// creates the socket, with this group ("" = admin). Linux: the daemon reads it from the file.
+	Group string
 }
 
 // Executable は登録に使う resecon のパスを返す。

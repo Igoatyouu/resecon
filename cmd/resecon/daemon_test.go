@@ -16,6 +16,9 @@ import (
 	"github.com/Igoatyouu/resecon/internal/engine"
 )
 
+// The tests may run as root (in a container) with their files in /tmp, which root does not own alone
+func init() { checkConfigOwner = false }
+
 // API から保存しても、手で追加してまだ reload していない接続設定が消えないこと。
 // また、伏せたパスワードを空欄で送り返したら保存済みのものが残ること。
 func TestConfigStoreUpdateKeepsManualEditsAndPasswords(t *testing.T) {
@@ -249,5 +252,136 @@ func TestPutProfileChecksTheRealSocksPassword(t *testing.T) {
 	p.Socks.Password, p.Socks.PasswordSet = "pw", false
 	if err := s.PutProfile("a", p); err != nil {
 		t.Errorf("with a password: %v", err)
+	}
+}
+
+// With [api] lock_profiles, the socket can no longer change what a profile does.
+func TestLockedProfiles(t *testing.T) {
+	file := "[api]\nlock_profiles = true\n\n[[profile]]\nname = \"a\"\nserver = \"vpn.example.com:443\"\nhub = \"VPN\"\nuser = \"u\"\n\n" +
+		"[[profile]]\nname = \"b\"\nserver = \"vpn.example.com:443\"\nhub = \"VPN\"\nuser = \"u\"\n"
+	s, path := newStore(t, file)
+	p := s.Profiles()[0]
+	p.Server = "evil.example.com:443"
+	if err := s.PutProfile("a", p); !errors.Is(err, config.ErrProfilesLocked) {
+		t.Errorf("PutProfile = %v", err)
+	}
+	p.Name = "new"
+	if err := s.PutProfile("", p); !errors.Is(err, config.ErrProfilesLocked) {
+		t.Errorf("PutProfile (add) = %v", err)
+	}
+	if err := s.DeleteProfile("a"); !errors.Is(err, config.ErrProfilesLocked) {
+		t.Errorf("DeleteProfile = %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != file {
+		t.Errorf("config file changed:\n%s", b)
+	}
+	// The order changes nothing a profile does
+	if err := s.MoveProfile("b", 0); err != nil {
+		t.Errorf("MoveProfile = %v", err)
+	}
+	if got := s.Profiles(); len(got) != 2 || got[0].Name != "b" {
+		t.Errorf("profiles after move = %+v", got)
+	}
+	after, err := config.Load(path)
+	if err != nil || !after.API.LockProfiles {
+		t.Errorf("lock_profiles lost when saving the new order: %+v, %v", after, err)
+	}
+}
+
+func TestLockedProfilesRefuseTrust(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	fp := hex.EncodeToString(sum[:])
+	s, _ := newStore(t, "[api]\nlock_profiles = true\n\n[[profile]]\nname = \"a\"\nserver = \""+srv.Listener.Addr().String()+"\"\nhub = \"VPN\"\nuser = \"u\"\nmode = \"socks\"\n\n[profile.socks]\nlisten = \"127.0.0.1:0\"\n")
+	if err := s.m.Connect("a"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); s.m.Status()[0].Cert == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no certificate problem reported: %+v", s.m.Status())
+		}
+	}
+	if err := s.TrustCert("a", fp, ""); !errors.Is(err, config.ErrProfilesLocked) {
+		t.Errorf("TrustCert = %v, want ErrProfilesLocked", err)
+	}
+}
+
+// A config file that cannot be read must not open the socket to the default group: it may name a
+// narrower one.
+func TestSocketGroupFailsClosed(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	write := func(s string) {
+		if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("[api]\ngroup = \"staff\"\n\n[[profile]]\nname = \"a\"\nserver = \"bad host\"\nhub = \"h\"\nuser = \"u\"\n")
+	_, loadErr := config.Load(path)
+	if loadErr == nil {
+		t.Fatal("bad profile loaded")
+	}
+	if g, err := socketGroup(path, &config.Config{}, loadErr); err != nil || g != "staff" {
+		t.Errorf("bad profile: socketGroup = %q, %v; want staff", g, err)
+	}
+	write("[api\ngroup = \"staff\"\n")
+	_, loadErr = config.Load(path)
+	if g, err := socketGroup(path, &config.Config{}, loadErr); err == nil || g != "" {
+		t.Errorf("broken file: socketGroup = %q, %v; want only root", g, err)
+	}
+	if g, err := socketGroup(path, &config.Config{API: config.API{Group: "wheel"}}, nil); err != nil || g != "wheel" {
+		t.Errorf("good file: socketGroup = %q, %v", g, err)
+	}
+}
+
+// The config file holds passwords: one left readable by others is made private when loaded.
+func TestLoadConfigMakesTheFilePrivate(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte("[[profile]]\nname = \"a\"\nserver = \"vpn.example.com\"\nhub = \"h\"\nuser = \"u\"\npassword = \"secret\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(path, 0o644) // whatever the umask
+	if _, err := loadConfig(path); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
+	}
+}
+
+// Through the socket, a profile cannot start listening on a port below 1024 (the daemon is root).
+func TestPutProfileRefusesNewPrivilegedPorts(t *testing.T) {
+	s, _ := newStore(t, "[[profile]]\nname = \"a\"\nserver = \"vpn.example.com:443\"\nhub = \"VPN\"\nuser = \"u\"\n\n"+
+		"[[profile.forward]]\nlisten = \"127.0.0.1:80\"\ntarget = \"10.0.0.5:80\"\n")
+	p := s.Profiles()[0]
+	// A port set in the file stays: editing something else is fine
+	p.Socks.Listen = "127.0.0.1:1081"
+	if err := s.PutProfile("a", p); err != nil {
+		t.Fatalf("PutProfile kept port 80: %v", err)
+	}
+	p = s.Profiles()[0]
+	p.Forwards = append(p.Forwards, config.Forward{Listen: "127.0.0.1:53", Target: "10.0.0.5:53"})
+	if err := s.PutProfile("a", p); err == nil {
+		t.Error("a new forward on port 53 was saved")
+	}
+	p = s.Profiles()[0]
+	p.Name, p.Forwards = "b", nil
+	p.Socks.Listen = "127.0.0.1:631"
+	if err := s.PutProfile("", p); err == nil {
+		t.Error("a new profile with SOCKS5 on port 631 was saved")
+	}
+	// A service name stands for a port below 1024 too
+	for _, l := range []string{"127.0.0.1:http", "127.0.0.1:domain", "127.0.0.1:0080", "127.0.0.1:65536"} {
+		p = s.Profiles()[0]
+		p.Forwards = append(p.Forwards, config.Forward{Listen: l, Target: "10.0.0.5:80"})
+		if err := s.PutProfile("a", p); err == nil {
+			t.Errorf("a new forward on %s was saved", l)
+		}
+		p = s.Profiles()[0]
+		p.Name, p.Forwards, p.Mode = "c", nil, config.ModeSocks
+		p.Socks.Listen = l
+		if err := s.PutProfile("", p); err == nil {
+			t.Errorf("a new profile with SOCKS5 on %s was saved", l)
+		}
 	}
 }

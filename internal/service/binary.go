@@ -68,6 +68,30 @@ func RemoveBinary() error {
 	return err
 }
 
+// CheckRootOnly fails unless path (if it exists), the directory it is in and every parent, links
+// resolved, belong to root and only root can write them. A process running as root uses it before
+// reading or writing a file whose content gives power over the system, such as the root daemon's
+// config file: a file a user can change would let that user steer the daemon, and a directory a
+// user can write would let them swap the file or plant links.
+func CheckRootOnly(path string) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return CheckRootOnly(filepath.Dir(path))
+	}
+	// Where path is (a user could replace a link there), then where it leads
+	if err := checkRootOnly(filepath.Dir(path)); err != nil {
+		return err
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	return checkRootOnly(real)
+}
+
 // checkRootOnly fails unless dir and every parent are owned by root and not writable by group or
 // others. Otherwise a user could rename the directory away and put their own binary in its place.
 func checkRootOnly(dir string) error {

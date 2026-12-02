@@ -110,10 +110,10 @@ Releases are built by [`.github/workflows/release.yml`](../.github/workflows/rel
    git push origin v1.2.3
    ```
 
-4. If the workflow did not start on the tag push, start it by hand:
+4. If the workflow did not start on the tag push, start it by hand, on the tag (the workflow refuses another ref: the build provenance must name the tag):
 
    ```sh
-   gh workflow run Release --repo Igoatyouu/resecon -f tag=v1.2.3
+   gh workflow run Release --repo Igoatyouu/resecon --ref v1.2.3 -f tag=v1.2.3
    ```
 
 5. Once releases are signed (a release key in [`internal/update/sign.go`](../internal/update/sign.go)), sign it on your computer when the workflow is done. Apps that carry the key do not offer the release before:

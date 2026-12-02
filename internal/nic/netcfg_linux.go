@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
@@ -210,4 +211,20 @@ func CleanupStale(logf func(string, ...any)) {
 		}
 	}
 	os.Remove(keptRoutesFile)
+}
+
+// Gateways returns the IPv4 routers of the main routing table, such as the router of the local
+// network: a route from a VPN hub must not take them over.
+func Gateways() []netip.Addr {
+	routes, err := netlink.RouteList(nil, netlink.FAMILY_V4)
+	if err != nil {
+		return nil
+	}
+	var gws []netip.Addr
+	for _, r := range routes {
+		if a, ok := netip.AddrFromSlice(r.Gw.To4()); ok && r.Gw != nil && !slices.Contains(gws, a) {
+			gws = append(gws, a)
+		}
+	}
+	return gws
 }

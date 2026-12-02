@@ -63,7 +63,7 @@ func Open(_ string, mac net.HardwareAddr, mtu int) (Device, error) {
 		errc: make(chan error, 1),
 		done: make(chan struct{}),
 	}
-	if out, err := exec.Command("ifconfig", name, "mtu", strconv.Itoa(mtu), "up").CombinedOutput(); err != nil {
+	if out, err := exec.Command("/sbin/ifconfig", name, "mtu", strconv.Itoa(mtu), "up").CombinedOutput(); err != nil {
 		u.Close()
 		return nil, fmt.Errorf("ifconfig: %v: %s", err, out)
 	}

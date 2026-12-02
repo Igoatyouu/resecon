@@ -2,6 +2,28 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.4] - 2026-12-02
+
+### Security
+
+- `nic` mode: the subnet assigned by the hub's DHCP server is checked like the routes it pushes. A mask wider than `/8` (such as `128.0.0.0`, or a mask that is not a run of ones) is refused, and so is a subnet of public addresses unless `nic.accept_public_routes` or `default_gateway` is set. Before, the hub, or another client on it answering DHCP first, could send part of the Internet's traffic (`8.8.8.8`, for example) through the hub, although `default_gateway` was off.
+- A route pushed by the hub, or the subnet it assigns, may no longer take over the router or a DNS server of a network the computer is on (the local network, another VPN): a `/32` to the router, or a `/25` inside the local `/24` that holds it, is ignored (refused, for the subnet). On Linux, where a VPN route of the same size wins, the same `/24` is refused too. Other hosts of a local network may still be reached through the VPN, so a hub can use part of a wide network such as a `10.0.0.0/8` guest Wi-Fi or a Docker bridge. Special ranges (`127.0.0.0/8`, `169.254.0.0/16`, multicast) are refused.
+- New `lock_profiles` setting in the `[api]` section of the config file: the daemon then refuses every change to the profiles through its socket (adding, editing, deleting, trusting a certificate), so a program running under an account allowed to use the socket can only connect and disconnect the profiles of the file. For companies that deploy the profiles.
+- macOS: the `group` of the `[api]` section now also applies to the system daemon's socket (run `sudo resecon service install` after changing it). It was always `admin`. On Linux, `resecon reload` applies a new group, and closes the connections opened before, such as the app's.
+- The `[api]` settings apply even when a profile has an error, and a config file that cannot be read leaves the socket to root only, instead of the default group, which could be wider than the one it names.
+- A config file readable by other users is made readable by its owner only when the daemon loads it.
+- Through the daemon's socket, a profile can no longer start listening on a port below 1024 (the daemon runs as root); such ports are set in the config file. Listen addresses take a port number, not a service name such as `http`.
+- macOS: the daemon runs `ifconfig`, `route`, `scutil` and `launchctl` by their full path.
+- As root, the daemon reads its config file only if the file and its folders belong to root and only root can write them, and `service install` checks the same. The daemon now writes the file through a new temporary file with a random name: before, a config file placed in a folder a user could write let that user have root overwrite another file.
+- Server and proxy host names must be an IP address or a plain host name (letters, digits, `-`, `_`, `.`), with a port from 1 to 65535: a line break in the server name could add headers to the request sent to the HTTP proxy.
+- macOS updates: the new app is prepared in the administrator's own folder and moved into place, so nothing is written as administrator in the app's folder, which the user may be able to change; a link left in place of the app is replaced, not followed.
+- Linux: the system service runs with only the capabilities it needs (network settings, the socket's group, ports below 1024), a read-only system apart from its config folder and `/run`, and the other usual systemd protections. Run `sudo resecon service install` again to get them.
+- Releases carry GitHub build provenance, made by the job that builds each archive, and the release key signs a release only after checking that the release workflow built each archive from the released tag on a GitHub-hosted runner.
+
+### Fixed
+
+- macOS: updating the app while the user daemon (`service install --user`) is installed and the app belongs to the administrator failed after replacing the app. The user daemon is now registered again by the app, as the user.
+
 ## [0.5.3] - 2026-12-02
 
 ### Security
@@ -73,6 +95,7 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.5.4]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.4
 [0.5.3]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.3
 [0.5.2]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.1

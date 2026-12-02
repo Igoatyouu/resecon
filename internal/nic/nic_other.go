@@ -5,6 +5,7 @@ package nic
 import (
 	"errors"
 	"net"
+	"net/netip"
 )
 
 var errUnsupported = errors.New("nic mode is not supported on this platform yet")
@@ -16,3 +17,5 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 }
 
 func CleanupStale(logf func(string, ...any)) {}
+
+func Gateways() []netip.Addr { return nil }

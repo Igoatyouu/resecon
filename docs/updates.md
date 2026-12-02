@@ -29,10 +29,10 @@ Nothing is downloaded before you click **Install and Restart**. Installing:
 
 1. downloads the macOS zip of the release;
 2. runs the checks below;
-3. asks for your administrator password;
+3. asks for your administrator password (when the system daemon is installed, or the app is not yours);
 4. as administrator, copies the zip to a folder only the administrator can write and runs the checks again on that copy, so that a program running under your account cannot swap the files after they were checked;
-5. replaces `resecon.app` with the checked copy (the old app is put back if the copy fails). In `/Applications`, the app then belongs to the administrator, so programs running under your account cannot change it;
-6. runs `resecon service install` from the checked copy with the config file the daemon already uses, so the daemon runs the new version. VPN connections drop for a moment; profiles are kept;
+5. prepares the new app in that folder, then moves it into place, in place of `resecon.app` (the old app is put back if that fails). Nothing is written in the app's folder before that move, and a link someone left in place of the app is replaced, not followed. In `/Applications`, the app then belongs to the administrator, so programs running under your account cannot change it;
+6. runs `resecon service install` with the config file the daemon already uses, so the daemon runs the new version: for the system daemon, from the checked copy, as administrator; for the user daemon, from the new app, as you. VPN connections drop for a moment; profiles are kept;
 7. starts the new version.
 
 **Check for Updates…** in the menu checks at once, even for a version you skipped. Untick **Check for Updates Automatically** to stop the automatic checks.
@@ -65,7 +65,7 @@ The SHA-256, bundle id, version and code signature are checked a second time as 
 
 The update trusts this GitHub repository and the GitHub account that publishes its releases. Releases are built by the repository's [release workflow](../.github/workflows/release.yml) from a tagged commit, with the latest patch release of Go and after a [govulncheck](https://go.dev/doc/security/vuln/) scan.
 
-resecon is signed ad hoc, not with an Apple Developer ID, so the code signature proves the app was not modified after it was built, but not who built it. Until releases are signed with a release key (below), someone who took over the GitHub account could publish a release that passes the checks above. The same is true of any download from the release page.
+resecon is signed ad hoc, not with an Apple Developer ID, so the code signature proves the app was not modified after it was built, but not who built it. Until releases are signed with a release key (below), someone who took over the GitHub account could publish a release that passes the checks above. The same is true of any download from the release page. The release key signs only archives whose GitHub build provenance shows they were built by the release workflow from the tag the maintainer has (see below); a compromised step of that workflow, or of its dependencies, would still be signed.
 
 ## Signed releases
 
@@ -85,7 +85,9 @@ For each release, once the release workflow has published it:
 packaging/release/sign-release.sh v0.5.4
 ```
 
-It downloads the archives and `SHA256SUMS`, checks them, signs `SHA256SUMS` (it asks for the passphrase), checks the signature with the keys of the source tree and uploads `SHA256SUMS.sig`.
+It downloads the archives and `SHA256SUMS`, checks them, then checks the build provenance of each archive: GitHub attests, with [artifact attestations](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), that the Release workflow of this repository built it from the tag, and the tag must point to the commit you have locally. Only then does it sign `SHA256SUMS` (it asks for the passphrase), check the signature with the keys of the source tree and upload `SHA256SUMS.sig`. So the key does not sign archives someone replaced on GitHub, or built from another commit. Fetch the tags first (`git fetch --tags`).
+
+Artifact attestations need a public repository, or GitHub Enterprise Cloud for a private one. Without them, `RESECON_SKIP_PROVENANCE=1 packaging/release/sign-release.sh vX.Y.Z` signs without that check: build the release yourself first and compare.
 
 ## Builds without updates
 

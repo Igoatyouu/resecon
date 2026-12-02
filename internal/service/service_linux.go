@@ -34,24 +34,10 @@ func Install(o Options) (string, error) {
 	if err := checkRoot(o.User); err != nil {
 		return "", err
 	}
-	target := "multi-user.target"
-	if o.User {
-		target = "default.target"
+	if hasControl(o.Executable) || hasControl(o.Config) {
+		return "", errors.New("the paths of the executable and the config file must not hold control characters")
 	}
-	unit := fmt.Sprintf(`[Unit]
-Description=resecon SoftEther VPN client
-Wants=network-online.target
-After=network-online.target
-
-[Service]
-ExecStart=%s daemon -config %s
-ExecReload=/bin/kill -HUP $MAINPID
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=%s
-`, o.Executable, o.Config, target)
+	unit := unitFile(o)
 	path := unitPath(o.User)
 	if err := writeFile(path, unit); err != nil {
 		return "", err
@@ -64,6 +50,72 @@ WantedBy=%s
 	}
 	// 既に動いていた場合に新しい設定で起動し直す
 	return path, systemctl(o.User, "restart", unitName)
+}
+
+// unitFile is the systemd unit of the daemon. The system daemon runs as root, but with only the
+// capabilities it needs (network settings, the socket's group, ports below 1024) and a read-only
+// system, except its config folder and /run (the socket, the record of routes to remove).
+func unitFile(o Options) string {
+	target := "multi-user.target"
+	hardening := ""
+	if o.User {
+		target = "default.target"
+	} else {
+		hardening = fmt.Sprintf(`NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_CHOWN
+ProtectSystem=strict
+ReadWritePaths=%s /run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+`, systemdPathQuote("-"+filepath.Dir(o.Config)))
+	}
+	return fmt.Sprintf(`[Unit]
+Description=resecon SoftEther VPN client
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=%s daemon -config %s
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=3
+%s
+[Install]
+WantedBy=%s
+`, systemdQuote(o.Executable), systemdQuote(o.Config), hardening, target)
+}
+
+// systemdQuote quotes s for a unit file: a path with a space, a quote, a '%' (a specifier for
+// systemd) or a '$' (an environment variable) stays one argument, as written. A control character
+// cannot be written in a unit file line: Install refuses such paths.
+func systemdQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%", "$", "$$").Replace(s) + `"`
+}
+
+// systemdPathQuote quotes s for a directive that takes a list of paths (ReadWritePaths): like
+// systemdQuote, but '$' is kept, such directives do not expand variables.
+func systemdPathQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(s) + `"`
+}
+
+// hasControl reports whether s holds a control character (a line break would start a new
+// directive in the unit file).
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, func(r rune) bool { return r < ' ' || r == 0x7f })
 }
 
 // Uninstall は systemd から外して停止する。

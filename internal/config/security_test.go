@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -224,5 +225,59 @@ func TestProxyPasswordFollowsTheProxyUser(t *testing.T) {
 	}
 	if r.Proxy != "http://proxy.example.com:8080" || r.Password != "secret" {
 		t.Errorf("after removing proxy auth: %+v", r)
+	}
+}
+
+// The server name goes into the CONNECT request sent to the proxy: a line break would add headers.
+func TestServerHostIsAHostName(t *testing.T) {
+	for _, server := range []string{
+		"vpn.example.com:443\r\nX-Injected: 1",
+		"vpn.example.com\r\nX: y:443",
+		"vpn example.com:443",
+		"vpn.example.com/path:443",
+		"-vpn.example.com:443",
+		"vpn..example.com:443",
+		"vpn.example.com:0",
+		"vpn.example.com:65536",
+		"vpn.example.com:https",
+		"[fe80::1%en0]:443",
+	} {
+		p := Profile{Name: "x", Server: server, Hub: "h", User: "u"}
+		if err := p.Normalize(); err == nil {
+			t.Errorf("server %q accepted", server)
+		}
+	}
+	for _, server := range []string{"vpn.example.com", "vpn.example.com.:5555", "10.0.0.1:443", "[2001:db8::1]:443", "my_host.lan:443", "localhost:8443"} {
+		p := Profile{Name: "x", Server: server, Hub: "h", User: "u"}
+		if err := p.Normalize(); err != nil {
+			t.Errorf("server %q refused: %v", server, err)
+		}
+	}
+	p := Profile{Name: "x", Server: "vpn.example.com", Hub: "h", User: "u", Proxy: "http://proxy.example.com:0"}
+	if err := p.Normalize(); err == nil {
+		t.Error("proxy port 0 accepted")
+	}
+}
+
+// The socket settings must survive an error in a profile: the daemon would otherwise fall back to
+// the default group.
+func TestLoadAPIDespiteABadProfile(t *testing.T) {
+	path := t.TempDir() + "/config.toml"
+	file := "[api]\ngroup = \"resecon\"\nlock_profiles = true\n\n[[profile]]\nname = \"a\"\nserver = \"bad host:443\"\nhub = \"h\"\nuser = \"u\"\n"
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("bad profile loaded")
+	}
+	a, err := LoadAPI(path)
+	if err != nil || a.Group != "resecon" || !a.LockProfiles {
+		t.Errorf("LoadAPI = %+v, %v", a, err)
+	}
+	if err := os.WriteFile(path, []byte("[api\ngroup = \"resecon\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAPI(path); err == nil {
+		t.Error("LoadAPI read a broken file")
 	}
 }

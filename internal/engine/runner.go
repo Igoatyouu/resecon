@@ -269,7 +269,7 @@ func (r *runner) session(ctx context.Context) error {
 	})
 	r.logf("session %s established (%s)", sess.Welcome.SessionName, p.Server)
 	if sess.Welcome.Message != "" {
-		r.logf("server message: %s", sess.Welcome.Message)
+		r.logf("server message: %q", sess.Welcome.Message) // quoted: the server chooses it
 	}
 
 	mode, ok := modes[p.Mode]

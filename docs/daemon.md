@@ -56,9 +56,11 @@ sudo groupadd resecon
 sudo usermod -aG resecon "$USER"
 ```
 
-Log out and back in, then run `sudo resecon service install` again. To choose another group on Linux, set `group` in the [`[api]` section](configuration.md#control-socket) of the config file. On macOS the socket is created by launchd and always uses `admin`.
+Log out and back in, then run `sudo resecon service install` again. To choose another group, set `group` in the [`[api]` section](configuration.md#control-socket) of the config file, then run `sudo resecon service install` again (on macOS, launchd creates the socket with the group of the registered service; on Linux, `sudo resecon reload` is enough). On macOS, a dedicated group is made with `sudo dseditgroup -o create resecon` and `sudo dseditgroup -o edit -a "$USER" -t user resecon`.
 
-Members of the group can connect and disconnect every profile, and edit them. They never see a password, and a saved password is only used with the server, hub, user, authentication, proxy and certificate check it was saved with: changing one of them, or trusting a new certificate, asks for the password again. They can still use the saved credentials to connect to those servers, and they can add profiles that change routes and DNS, which exposes HTTP proxy credentials (sent in clear to the proxy). Give the group only to people who may use them.
+Members of the group can connect and disconnect every profile, and edit them. They never see a password, and a saved password is only used with the server, hub, user, authentication, proxy and certificate check it was saved with: changing one of them, or trusting a new certificate, asks for the password again. They can still use the saved credentials to connect to those servers, and they can add profiles that change routes and DNS, which exposes HTTP proxy credentials (sent in clear to the proxy). Give the group only to people who may use them. Any program running under such an account can do the same without asking: on a company computer whose users are administrators (the `admin` group on macOS), set a dedicated group, and set `lock_profiles = true` in the [`[api]` section](configuration.md#control-socket) so that the profiles change only in the config file.
+
+On Linux, the system service runs with only the capabilities it needs (network settings, the socket's group, ports below 1024) and a read-only system apart from its config folder and `/run`.
 
 ## Files
 

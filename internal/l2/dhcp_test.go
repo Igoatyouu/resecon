@@ -94,3 +94,14 @@ func TestLeaseWithoutPushedConfig(t *testing.T) {
 		t.Fatalf("expected no routes / domains, got %v %v", l.Routes, l.Domains())
 	}
 }
+
+func TestLeaseRefusesNonContiguousMask(t *testing.T) {
+	// net.IPMask.Size reports 0 bits for such a mask: it must not become a /0
+	if l, err := leaseFromAck(ack(t, dhcpv4.OptSubnetMask(net.IPv4Mask(255, 0, 255, 0)))); err == nil {
+		t.Fatalf("lease %v accepted", l.IP)
+	}
+	l, err := leaseFromAck(ack(t, dhcpv4.OptSubnetMask(net.IPv4Mask(128, 0, 0, 0))))
+	if err != nil || l.IP != netip.MustParsePrefix("10.0.0.5/1") {
+		t.Fatalf("lease = %v, %v; want 10.0.0.5/1 (refused later by the engine)", l, err)
+	}
+}

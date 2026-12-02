@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -89,5 +91,103 @@ func TestCloseBeforeServe(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve kept serving after Close")
+	}
+}
+
+func TestSetSocketGroupRefusesALink(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rsc") // short: socket paths are limited to about 100 bytes
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if err := SetSocketGroup(sock, "nonexistent-group-resecon"); os.Geteuid() == 0 && err == nil {
+		t.Error("unknown group accepted")
+	}
+	if err := SetSocketGroup(sock, ""); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(sock); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want 0600", fi.Mode().Perm())
+	}
+	file := filepath.Join(dir, "file")
+	os.WriteFile(file, nil, 0o644)
+	link := filepath.Join(dir, "link")
+	os.Symlink(file, link)
+	for _, p := range []string{link, file} {
+		if err := SetSocketGroup(p, ""); err == nil {
+			t.Errorf("%s: accepted, not a socket", p)
+		}
+	}
+	if fi, _ := os.Stat(file); fi.Mode().Perm() != 0o644 {
+		t.Errorf("the link was followed: %v", fi.Mode().Perm())
+	}
+}
+
+// When a request changes the socket's group, the connections opened before (the app's event
+// stream, say) are closed: their rights were checked against the old group.
+func TestGroupChangeDropsConnections(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rsc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := engine.NewManager()
+	t.Cleanup(m.Close)
+	var gen atomic.Uint64
+	srv := &Server{Manager: m, Store: &fakeStore{}, SocketGroupGen: gen.Load}
+	srv.Reload = func() error { gen.Add(1); return nil }
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+
+	started, ended := make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	go func() {
+		ended <- NewClient(sock).Events(context.Background(), func([]engine.Status) { once.Do(func() { close(started) }) })
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no event")
+	}
+	if err := NewClient(sock).Reload(context.Background()); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the event stream survived the group change")
+	}
+}
+
+func TestChmodNoFollowLeavesTheTargetAlone(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	chmodNoFollow(link, 0o666) // refused on Linux, changes the link itself on macOS
+	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o600 {
+		t.Errorf("the link was followed: target mode %v", fi.Mode().Perm())
+	}
+	if err := chmodNoFollow(target, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o640 {
+		t.Errorf("mode %v, want 0640", fi.Mode().Perm())
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/Igoatyouu/resecon/internal/api"
@@ -29,10 +30,13 @@ func runDaemon(args []string) error {
 
 	// 設定ファイルに誤りがあっても起動する (起動失敗→再起動を繰り返さないように)。
 	// その場合は接続設定なしで動き、修正後の 'resecon reload' で反映する
-	cfg, err := config.Load(*cfgPath)
-	if err != nil {
-		log.Printf("config: %v (starting without profiles; fix it and run 'resecon reload')", err)
+	cfg, loadErr := loadConfig(*cfgPath)
+	if loadErr != nil {
+		log.Printf("config: %v (starting without profiles; fix it and run 'resecon reload')", loadErr)
 		cfg = &config.Config{}
+		if a, err := loadAPISection(*cfgPath); err == nil && *socket == "" {
+			*socket = a.Socket // the [api] section still applies when a profile has an error
+		}
 	}
 	if *socket == "" {
 		*socket = cfg.API.Socket
@@ -40,9 +44,11 @@ func runDaemon(args []string) error {
 	if *socket == "" {
 		*socket = api.DefaultSocket()
 	}
-	group := cfg.API.Group
-	if group == "" {
-		group = defaultAPIGroup()
+	group, err := socketGroup(*cfgPath, cfg, loadErr)
+	if err != nil {
+		// The file may name a narrower group than the default: until it can be read, only root
+		// can use the socket ('sudo resecon reload' then applies the group of the file)
+		log.Printf("config: %v (only root can use the socket until the file is fixed)", err)
 	}
 
 	log.SetFlags(log.LstdFlags | log.Lmsgprefix)
@@ -69,12 +75,16 @@ func runDaemon(args []string) error {
 	m := engine.NewManager()
 	defer m.Close()
 	store := &configStore{path: *cfgPath, cfg: cfg, m: m}
+	if !activated {
+		// The group of the socket follows the file (launchd's socket follows the plist instead)
+		store.socket, store.group = *socket, group
+	}
 	m.Apply(cfg)
 
 	quit := make(chan struct{})
 	var once sync.Once
 	shutdown := func() { once.Do(func() { stopDaemon(quit, activated) }) }
-	srv := &api.Server{Manager: m, Store: store, Reload: store.reload, Shutdown: shutdown}
+	srv := &api.Server{Manager: m, Store: store, Reload: store.reload, Shutdown: shutdown, SocketGroupGen: store.groupGen.Load}
 	go func() {
 		if err := srv.Serve(ln); err != nil {
 			log.Printf("api: %v", err)
@@ -95,8 +105,12 @@ func runDaemon(args []string) error {
 			log.Printf("shutting down (requested via API)")
 			return nil
 		case <-hup:
+			gen := store.groupGen.Load()
 			if err := srv.Reload(); err != nil {
 				log.Printf("reload: %v", err)
+			}
+			if store.groupGen.Load() != gen {
+				srv.DropConnections(nil)
 			}
 		}
 	}
@@ -118,10 +132,81 @@ func stopDaemon(quit chan struct{}, activated bool) {
 	close(quit)
 }
 
+// loadConfig reads the config file. As root, the file and its folders must belong to root and be
+// writable only by root (see service.CheckRootOnly): the daemon would otherwise follow, and
+// rewrite, a file that a user can change.
+func loadConfig(path string) (*config.Config, error) {
+	if checkConfigOwner && os.Geteuid() == 0 {
+		if err := service.CheckRootOnly(path); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	tightenConfigMode(path)
+	return config.Load(path)
+}
+
+// tightenConfigMode makes the config file readable by its owner only, as resecon creates it: it
+// holds passwords in clear, and a file rewritten by hand (sudo vim, a copy) may come back readable
+// by everyone.
+func tightenConfigMode(path string) {
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm()&0o077 == 0 {
+		return
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		return
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		log.Printf("config: %s can be read by other users (mode %v), and making it private failed: %v", path, fi.Mode().Perm(), err)
+		return
+	}
+	log.Printf("config: %s could be read by other users (mode %v): made it readable by its owner only", path, fi.Mode().Perm())
+}
+
+// loadAPISection reads only the [api] section of the config file, with the same owner check as
+// loadConfig.
+func loadAPISection(path string) (*config.API, error) {
+	if checkConfigOwner && os.Geteuid() == 0 {
+		if err := service.CheckRootOnly(path); err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return config.LoadAPI(path)
+}
+
+// socketGroup is the group allowed to use the socket of the daemon whose config file at path loaded
+// as cfg (loadErr: why it did not). When the profiles have an error, the [api] section still
+// applies. When the file cannot be read at all, it returns "" (only root) and an error: falling back
+// to the default group could open the socket to more people than the file allows.
+func socketGroup(path string, cfg *config.Config, loadErr error) (string, error) {
+	a := cfg.API
+	if loadErr != nil {
+		sec, err := loadAPISection(path)
+		if err != nil {
+			return "", err
+		}
+		a = *sec
+	}
+	if a.Group == "" {
+		return defaultAPIGroup(), nil
+	}
+	return a.Group, nil
+}
+
+// checkConfigOwner is turned off by the tests, which may run as root with files in /tmp.
+var checkConfigOwner = true
+
 // configStore は設定ファイルとデーモンの状態を同期させる。
 type configStore struct {
 	path string
 	m    *engine.Manager
+
+	// socket, if set, is the daemon's own socket, whose group (group) follows the [api] group of the
+	// file at each reload
+	socket string
+	group  string
+	// groupGen changes with group (see api.Server.SocketGroupGen)
+	groupGen atomic.Uint64
 
 	mu  sync.Mutex
 	cfg *config.Config
@@ -132,14 +217,36 @@ type configStore struct {
 func (s *configStore) reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, err := config.Load(s.path)
+	c, err := loadConfig(s.path)
 	if err != nil {
 		return err
 	}
 	s.cfg = c
 	s.m.Apply(c)
+	s.applySocketGroup(c)
 	log.Printf("config reloaded")
 	return nil
+}
+
+// applySocketGroup gives the socket the group of the [api] section of c, if it changed.
+func (s *configStore) applySocketGroup(c *config.Config) {
+	if s.socket == "" {
+		return
+	}
+	group := c.API.Group
+	if group == "" {
+		group = defaultAPIGroup()
+	}
+	if group == s.group {
+		return
+	}
+	if err := api.SetSocketGroup(s.socket, group); err != nil {
+		log.Printf("socket group %q: %v (unchanged)", group, err)
+		return
+	}
+	s.group = group
+	s.groupGen.Add(1)
+	log.Printf("socket group is now %q", group)
 }
 
 // Profiles はパスワードを伏せた接続設定の一覧 (API で返す)。
@@ -158,7 +265,7 @@ func (s *configStore) Profiles() []config.Profile {
 func (s *configStore) update(f func(c *config.Config) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next, err := config.Load(s.path)
+	next, err := loadConfig(s.path)
 	if err != nil {
 		return i18n.Errorf("cfg.fileError", err)
 	}
@@ -173,6 +280,7 @@ func (s *configStore) update(f func(c *config.Config) error) error {
 	}
 	s.cfg = next
 	s.m.Apply(next)
+	s.applySocketGroup(next)
 	return nil
 }
 
@@ -184,8 +292,14 @@ func (s *configStore) PutProfile(oldName string, p config.Profile) error {
 		return err
 	}
 	return s.update(func(c *config.Config) error {
+		if c.API.LockProfiles {
+			return config.ErrProfilesLocked
+		}
 		if oldName == "" {
 			if err := p.KeepPasswords(nil); err != nil {
+				return err
+			}
+			if err := p.CheckNewPrivilegedPorts(nil); err != nil {
 				return err
 			}
 			// After KeepPasswords: the check must see the passwords that will really be used
@@ -198,6 +312,9 @@ func (s *configStore) PutProfile(oldName string, p config.Profile) error {
 		for i := range c.Profiles {
 			if c.Profiles[i].Name == oldName {
 				if err := p.KeepPasswords(&c.Profiles[i]); err != nil {
+					return err
+				}
+				if err := p.CheckNewPrivilegedPorts(&c.Profiles[i]); err != nil {
 					return err
 				}
 				if err := p.CheckListeners(); err != nil {
@@ -229,6 +346,9 @@ func (s *configStore) TrustCert(name, fp, password string) error {
 		return i18n.Errorf("api.certNotPresented", name)
 	}
 	return s.update(func(c *config.Config) error {
+		if c.API.LockProfiles {
+			return config.ErrProfilesLocked
+		}
 		for i := range c.Profiles {
 			p := &c.Profiles[i]
 			if p.Name != name {
@@ -253,6 +373,9 @@ func (s *configStore) TrustCert(name, fp, password string) error {
 
 func (s *configStore) DeleteProfile(name string) error {
 	return s.update(func(c *config.Config) error {
+		if c.API.LockProfiles {
+			return config.ErrProfilesLocked
+		}
 		for i := range c.Profiles {
 			if c.Profiles[i].Name == name {
 				c.Profiles = append(c.Profiles[:i], c.Profiles[i+1:]...)
@@ -264,7 +387,8 @@ func (s *configStore) DeleteProfile(name string) error {
 }
 
 // MoveProfile moves name to position index (clamped to the list). Only the order changes, so the
-// engine keeps every runner and nothing reconnects.
+// engine keeps every runner and nothing reconnects. Allowed with lock_profiles: the order changes
+// nothing a profile does.
 func (s *configStore) MoveProfile(name string, index int) error {
 	return s.update(func(c *config.Config) error {
 		from := -1

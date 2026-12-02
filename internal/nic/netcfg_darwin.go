@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -44,10 +45,10 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 	if s.MTU >= 576 {
 		args = append(args, "mtu", fmt.Sprint(s.MTU))
 	}
-	if err := run("ifconfig", append(args, "up")...); err != nil {
+	if err := run("/sbin/ifconfig", append(args, "up")...); err != nil {
 		return fail(err)
 	}
-	undos = append(undos, func() { run("ifconfig", name, "inet", ip, "-alias") })
+	undos = append(undos, func() { run("/sbin/ifconfig", name, "inet", ip, "-alias") })
 	u.setIPv4(s.Address, s.Gateway)
 	rt := routes{logf: logf, undos: &undos, kept: new([]string)}
 
@@ -102,7 +103,7 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 }
 
 // routeCmd runs route(8) (replaced in tests).
-var routeCmd = func(args ...string) error { return run("route", args...) }
+var routeCmd = func(args ...string) error { return run("/sbin/route", args...) }
 
 // routes adds routes and registers the removal of those it added in undos.
 type routes struct {
@@ -204,7 +205,7 @@ func cleanupKeptRoutes(logf func(string, ...any)) {
 // currentGateway は dst への現在の経路の次ホップを route add 用の引数で返す。
 // 直結のサブネット上なら nil。
 func currentGateway(dst netip.Addr) ([]string, error) {
-	out, err := exec.Command("route", "-n", "get", dst.String()).Output()
+	out, err := exec.Command("/sbin/route", "-n", "get", dst.String()).Output()
 	if err != nil {
 		return nil, fmt.Errorf("route get %s: %w", dst, err)
 	}
@@ -271,7 +272,7 @@ func setDNS(key string, servers []netip.Addr, domains []string, all bool) error 
 }
 
 func scutil(script string) error {
-	cmd := exec.Command("scutil")
+	cmd := exec.Command("/usr/sbin/scutil")
 	cmd.Stdin = strings.NewReader(script)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -289,7 +290,7 @@ const (
 // (default_gateway 時の DNS 設定が残ると、すべての名前解決が届かない VPN 側 DNS に向いたままになる)
 func CleanupStale(logf func(string, ...any)) {
 	cleanupKeptRoutes(logf)
-	cmd := exec.Command("scutil")
+	cmd := exec.Command("/usr/sbin/scutil")
 	// secon (the project resecon was forked from) used the same keys with its own prefix
 	cmd.Stdin = strings.NewReader("list State:/Network/Service/(re)?secon-.*\n")
 	out, err := cmd.Output()
@@ -307,4 +308,29 @@ func CleanupStale(logf func(string, ...any)) {
 			logf("removed stale DNS setting %s", key)
 		}
 	}
+}
+
+// Gateways returns the IPv4 routers of the routing table (routes with the G flag), such as the
+// router of the local network: a route from a VPN hub must not take them over.
+func Gateways() []netip.Addr {
+	out, err := exec.Command("/usr/sbin/netstat", "-rn", "-f", "inet").Output()
+	if err != nil {
+		return nil
+	}
+	return parseNetstatGateways(string(out))
+}
+
+// parseNetstatGateways reads the output of 'netstat -rn -f inet'.
+func parseNetstatGateways(out string) []netip.Addr {
+	var gws []netip.Addr
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 4 || !strings.Contains(f[2], "G") {
+			continue
+		}
+		if a, err := netip.ParseAddr(f[1]); err == nil && a.Is4() && !slices.Contains(gws, a) {
+			gws = append(gws, a)
+		}
+	}
+	return gws
 }

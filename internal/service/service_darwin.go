@@ -39,7 +39,7 @@ func logPath(user bool) string {
 }
 
 func loaded(user bool) bool {
-	return exec.Command("launchctl", "print", domain(user)+"/"+Label).Run() == nil
+	return exec.Command("/bin/launchctl", "print", domain(user)+"/"+Label).Run() == nil
 }
 
 // bootout は登録を外し、launchd から消えるまで待つ (最大 10 秒)。未登録なら何もしない。
@@ -47,7 +47,7 @@ func bootout(user bool) error {
 	if !loaded(user) {
 		return nil
 	}
-	if err := run("launchctl", "bootout", domain(user)+"/"+Label); err != nil {
+	if err := run("/bin/launchctl", "bootout", domain(user)+"/"+Label); err != nil {
 		return err
 	}
 	for i := 0; i < 50 && loaded(user); i++ {
@@ -57,10 +57,10 @@ func bootout(user bool) error {
 }
 
 func bootstrap(user bool) error {
-	if err := run("launchctl", "bootstrap", domain(user), plistPath(user)); err != nil {
+	if err := run("/bin/launchctl", "bootstrap", domain(user), plistPath(user)); err != nil {
 		// 停止処理が残っていると "Bootstrap failed: 5" になることがあるので少し待って再試行する
 		time.Sleep(2 * time.Second)
-		return run("launchctl", "bootstrap", domain(user), plistPath(user))
+		return run("/bin/launchctl", "bootstrap", domain(user), plistPath(user))
 	}
 	return nil
 }
@@ -92,9 +92,17 @@ func Install(o Options) (string, error) {
 </plist>
 `, Label, o.Executable, o.Config, logPath(o.User), logPath(o.User))
 	} else {
-		gid := 0
-		if g, err := user.LookupGroup("admin"); err == nil {
-			gid, _ = strconv.Atoi(g.Gid)
+		group := o.Group
+		if group == "" {
+			group = "admin"
+		}
+		g, err := user.LookupGroup(group)
+		if err != nil {
+			return "", fmt.Errorf("socket group: %w", err)
+		}
+		gid, err := strconv.Atoi(g.Gid)
+		if err != nil {
+			return "", fmt.Errorf("socket group %s: %w", group, err)
 		}
 		plist = systemPlist(o.Executable, o.Config, logPath(false), gid)
 	}
@@ -186,7 +194,7 @@ func Managed() bool {
 // launchd が SIGTERM を送ってくるので、終了処理はいつもどおり行われる。plist は残すので次回起動時には動く。
 // launchctl がこのプロセスと一緒に止められないよう、別セッションで動かす。
 func StopSelf(user bool) error {
-	cmd := exec.Command("launchctl", "bootout", domain(user)+"/"+Label)
+	cmd := exec.Command("/bin/launchctl", "bootout", domain(user)+"/"+Label)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -204,7 +212,7 @@ func StartSystem(prompt string) error {
 	// 停止直後は "Bootstrap failed: 5" になることがあるので、認証 1 回のまま少し待って再試行する
 	cmd := fmt.Sprintf("/bin/launchctl bootstrap system %[1]s || (sleep 2; /bin/launchctl bootstrap system %[1]s)", plistPath(false))
 	script := fmt.Sprintf("do shell script %s with prompt %s with administrator privileges", appleScriptString(cmd), appleScriptString(prompt))
-	out, err := exec.Command("osascript", "-e", script).CombinedOutput()
+	out, err := exec.Command("/usr/bin/osascript", "-e", script).CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(out), "(-128)") { // ユーザがキャンセルした
 			return ErrCanceled
@@ -226,8 +234,8 @@ const SystemBinary = "/Library/PrivilegedHelperTools/" + Label
 // user) and returns the plist it removed, or "" if there was none.
 func RemoveLegacy(user bool) (string, error) {
 	target := domain(user) + "/" + legacyLabel
-	if exec.Command("launchctl", "print", target).Run() == nil {
-		if err := run("launchctl", "bootout", target); err != nil {
+	if exec.Command("/bin/launchctl", "print", target).Run() == nil {
+		if err := run("/bin/launchctl", "bootout", target); err != nil {
 			return "", err
 		}
 	}

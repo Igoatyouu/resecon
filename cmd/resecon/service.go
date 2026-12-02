@@ -63,12 +63,27 @@ func runService(args []string) error {
 	} else if path != "" {
 		fmt.Println(i18n.T("cli.removed", path))
 	}
+	if !*user {
+		// The root daemon reads and rewrites this file: a user who could change it, or the folder
+		// it is in, could steer the daemon or have it overwrite another file as root
+		if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
+			return err
+		}
+		if err := service.CheckRootOnly(cfg); err != nil {
+			return fmt.Errorf("config file %s: %w", cfg, err)
+		}
+	}
 	if _, err := os.Stat(cfg); errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
 			return err
 		}
 		legacy := config.LegacyPath()
-		if b, err := os.ReadFile(legacy); err == nil && cfg == config.DefaultPath() {
+		// As root, a file a user could have written must not become the root daemon's config
+		legacyOK := *user || service.CheckRootOnly(legacy) == nil
+		if _, err := os.Stat(legacy); err == nil && cfg == config.DefaultPath() && !legacyOK {
+			fmt.Fprintf(os.Stderr, "warning: %s is not owned by root alone: not copied\n", legacy)
+		}
+		if b, err := os.ReadFile(legacy); err == nil && cfg == config.DefaultPath() && legacyOK {
 			if err := os.WriteFile(cfg, b, 0o600); err != nil {
 				return err
 			}
@@ -79,6 +94,18 @@ func runService(args []string) error {
 			}
 			fmt.Println(i18n.T("cli.createdConfig", cfg))
 		}
+	}
+	if !*user {
+		// The socket gets the group of the file even when a profile has an error. A file that cannot
+		// be read stops here: the default group could be wider than the one it names
+		if _, err := config.Load(cfg); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: %v (the daemon starts without profiles until it is fixed)\n", err)
+		}
+		a, err := config.LoadAPI(cfg)
+		if err != nil {
+			return fmt.Errorf("config file %s: %w (fix it, then run this again)", cfg, err)
+		}
+		o.Group = a.Group
 	}
 	path, err := service.Install(o)
 	if err != nil {

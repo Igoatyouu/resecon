@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -84,11 +85,18 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 		lease = l
 		defer func() { dhcp.Release(lease) }()
 	}
+	host := currentHostNetworks(dev.Name())
+	if p.Static.Enabled() {
+		host = hostNetworks{} // the user's own setting
+	} else if err := checkLeaseSubnet(p, lease.IP, host); err != nil {
+		return err
+	}
 
-	settings := nicSettings(p, lease, bypassAddrs(ctx, p, sess.RemoteAddr()))
+	bypass := bypassAddrs(ctx, p, sess.RemoteAddr())
+	settings := nicSettings(p, lease, bypass, host)
 	for _, rt := range lease.Routes {
-		if !slices.Contains(settings.PushedRoutes, rt) {
-			r.logf("ignored route pushed by the hub: %v (too wide, public without nic.accept_public_routes, or through the VPN server)", rt)
+		if why := pushedRouteProblem(p, rt.Dst, bypass, host); why != "" {
+			r.logf("ignored route pushed by the hub: %v (%s; add it to nic.routes to use it anyway)", rt, why)
 		}
 	}
 	for _, d := range lease.Domains() {
@@ -179,7 +187,7 @@ func addrString(a netip.Addr) string {
 	return a.String()
 }
 
-func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr) nic.Settings {
+func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr, host hostNetworks) nic.Settings {
 	s := nic.Settings{
 		Address:        l.IP,
 		Gateway:        l.Router,
@@ -192,23 +200,10 @@ func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr) nic.Setting
 	}
 	// サーバが配る経路はそのまま使う (公式クライアントの OS の DHCP クライアントと同じ)。
 	// デフォルト経路は default_gateway に任せ、VPN サーバ・プロキシ自身を含む経路は張らない (ループになる)
-pushed:
 	for _, r := range l.Routes {
-		// A route wider than /8 (0.0.0.0/1 + 128.0.0.0/1, for example) would let the hub, or any
-		// client on it answering DHCP, take all traffic although default_gateway is off
-		if r.Dst.Bits() < minPushedRouteBits {
-			continue
+		if pushedRouteProblem(p, r.Dst, bypass, host) == "" {
+			s.PushedRoutes = append(s.PushedRoutes, r)
 		}
-		// 8.0.0.0/8 holds 8.8.8.8: a public route could take the DNS lookups of the whole system
-		if !p.NIC.AcceptPublicRoutes && !privateRoute(r.Dst) {
-			continue
-		}
-		for _, b := range bypass {
-			if r.Dst.Contains(b) {
-				continue pushed
-			}
-		}
-		s.PushedRoutes = append(s.PushedRoutes, r)
 	}
 	switch {
 	case p.NIC.DNS:
@@ -224,6 +219,192 @@ pushed:
 		s.DNSDomains = pushedDomains(l)
 	}
 	return s
+}
+
+// pushedRouteProblem says why the route to dst pushed by the hub (DHCP options 121 / 249) must not
+// be applied, or "" if it can be.
+func pushedRouteProblem(p config.Profile, dst netip.Prefix, bypass []netip.Addr, host hostNetworks) string {
+	switch {
+	case dst.Bits() < minPushedRouteBits:
+		// 0.0.0.0/1 + 128.0.0.0/1 would let the hub, or any client on it answering DHCP, take all
+		// traffic although default_gateway is off
+		return fmt.Sprintf("wider than /%d", minPushedRouteBits)
+	case reservedRange(dst) != "":
+		return reservedRange(dst)
+	case !p.NIC.AcceptPublicRoutes && !privateRoute(dst):
+		// 8.0.0.0/8 holds 8.8.8.8: a public route could take the DNS lookups of the whole system
+		return "public, without nic.accept_public_routes"
+	}
+	for _, b := range bypass {
+		if dst.Contains(b) {
+			return "holds the VPN server or proxy" // the tunnel would loop
+		}
+	}
+	return host.takenBy(dst)
+}
+
+// checkLeaseSubnet refuses a subnet from DHCP that would take traffic meant for elsewhere. The
+// subnet becomes a route through the VPN (macOS adds it, Linux does with the address), and its
+// addresses are reached directly on the hub: a mask of 128.0.0.0 would send half of the Internet
+// to the hub, or to any client on it answering DHCP first, although default_gateway is off. The same
+// rules as for pushed routes apply: nothing wider than /8, no special range, public addresses only
+// with nic.accept_public_routes or with default_gateway (which sends everything to the hub anyway),
+// and no part of the local network or the DNS servers taken over.
+func checkLeaseSubnet(p config.Profile, subnet netip.Prefix, host hostNetworks) error {
+	subnet = subnet.Masked()
+	why := ""
+	switch {
+	case subnet.Bits() < minPushedRouteBits:
+		why = fmt.Sprintf("a subnet wider than /%d is refused", minPushedRouteBits)
+	case reservedRange(subnet) != "":
+		why = "a subnet " + reservedRange(subnet) + " is refused"
+	case !privateRoute(subnet) && !p.NIC.AcceptPublicRoutes && !p.NIC.DefaultGateway:
+		why = "a public subnet: set nic.accept_public_routes = true to accept it"
+	default:
+		if t := host.takenBy(subnet); t != "" {
+			why = "it " + t + ", which it would take over"
+		}
+	}
+	if why != "" {
+		return fmt.Errorf("the hub assigned %v: %s", subnet, why)
+	}
+	return nil
+}
+
+// reservedNets are ranges that never belong on a VPN: this computer, link-local, multicast and the
+// unspecified and reserved blocks.
+var reservedNets = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
+// reservedRange says which special range dst overlaps ("" if none).
+func reservedRange(dst netip.Prefix) string {
+	for _, n := range reservedNets {
+		if dst.Overlaps(n) {
+			return "in the special range " + n.String()
+		}
+	}
+	return ""
+}
+
+// hostNetworks is what a route through the VPN must not take from this computer: the routers and
+// DNS servers of the networks it is on (the local network, other VPNs). Subnets are the IPv4 subnets
+// of its other network interfaces.
+type hostNetworks struct {
+	Subnets  []netip.Prefix
+	Gateways []netip.Addr // routers of the routing table
+	DNS      []netip.Addr // DNS servers of the system
+}
+
+// equalPrefixWins reports whether a route through the VPN as long as an existing one wins over it.
+// Linux keeps both and uses the lowest metric: resecon's routes have metric 0, while the route of
+// the local network has 100 or more (NetworkManager, systemd-networkd). macOS refuses to add it
+// ("File exists"), so the existing route stays.
+var equalPrefixWins = runtime.GOOS == "linux"
+
+// takenBy says what a route to dst through the VPN would take from the computer ("" if nothing):
+// the router or a DNS server of a network the computer is on, when dst is at least as specific as
+// that network (a /32 to the router, a /25 inside the local /24, or on Linux the same /24). The hub,
+// or another client on it answering DHCP first, could otherwise see the computer's DNS lookups or
+// all its Internet traffic although "Use the VPN's DNS" and default_gateway are off.
+//
+// Other addresses are not protected: a hub may use part of a wide network the computer is on (a
+// 10.0.0.0/8 guest Wi-Fi, a Docker bridge), and a company's DNS server outside the local networks
+// is often reachable only through its VPN, which then pushes a route to it.
+func (h hostNetworks) takenBy(dst netip.Prefix) string {
+	check := func(a netip.Addr, what string) string {
+		n, ok := h.localNet(a)
+		if !ok || !dst.Contains(a) {
+			return ""
+		}
+		if dst.Bits() > n.Bits() || (equalPrefixWins && dst.Bits() == n.Bits()) {
+			return fmt.Sprintf("holds %s %v of the network %v", what, a, n)
+		}
+		return ""
+	}
+	for _, a := range h.Gateways {
+		if why := check(a, "the router"); why != "" {
+			return why
+		}
+	}
+	for _, a := range h.DNS {
+		if why := check(a, "the DNS server"); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// localNet is the most specific subnet of a network interface holding a, if any.
+func (h hostNetworks) localNet(a netip.Addr) (netip.Prefix, bool) {
+	var best netip.Prefix
+	for _, n := range h.Subnets {
+		if n.Contains(a) && (!best.IsValid() || n.Bits() > best.Bits()) {
+			best = n
+		}
+	}
+	return best, best.IsValid()
+}
+
+// currentHostNetworks reads the subnets of the network interfaces other than vpnIface (and the
+// loopback), the routers of the routing table and the DNS servers of the system.
+func currentHostNetworks(vpnIface string) hostNetworks {
+	var h hostNetworks
+	ifaces, _ := net.Interfaces()
+	for _, ifc := range ifaces {
+		if ifc.Name == vpnIface || ifc.Flags&net.FlagLoopback != 0 || ifc.Flags&net.FlagUp == 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(ipn.IP.To4())
+			ones, bits := ipn.Mask.Size()
+			if !ok || bits != 32 {
+				continue
+			}
+			if pr := netip.PrefixFrom(ip, ones).Masked(); !slices.Contains(h.Subnets, pr) {
+				h.Subnets = append(h.Subnets, pr)
+			}
+		}
+	}
+	h.Gateways = nic.Gateways()
+	for _, f := range resolvConfs {
+		if b, err := os.ReadFile(f); err == nil {
+			for _, d := range parseNameservers(string(b)) {
+				if !slices.Contains(h.DNS, d) {
+					h.DNS = append(h.DNS, d)
+				}
+			}
+		}
+	}
+	return h
+}
+
+// resolvConfs list the DNS servers of the system: macOS keeps /etc/resolv.conf up to date, and with
+// systemd-resolved /etc/resolv.conf names its local stub while the servers are in the other file.
+var resolvConfs = []string{"/etc/resolv.conf", "/run/systemd/resolve/resolv.conf"}
+
+// parseNameservers returns the IPv4 nameserver lines of a resolv.conf, without loopback addresses.
+func parseNameservers(conf string) []netip.Addr {
+	var out []netip.Addr
+	for _, line := range strings.Split(conf, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || f[0] != "nameserver" {
+			continue
+		}
+		if a, err := netip.ParseAddr(f[1]); err == nil && a.Is4() && !a.IsLoopback() {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // minPushedRouteBits is the shortest prefix accepted from DHCP options 121 / 249.

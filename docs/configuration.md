@@ -77,7 +77,7 @@ Each `[[profile]]` block is one VPN connection. Profiles are shown in the order 
 | Key | Default | Description |
 |---|---|---|
 | `name` | required | Unique name, used in the app and with `resecon connect <name>` |
-| `server` | required | `host:port` of the VPN server. The port defaults to `443`. Host names are written in ASCII (an internationalized name in its `xn--` form) |
+| `server` | required | `host:port` of the VPN server. The port defaults to `443`. The host is an IP address or a host name of letters, digits, `-`, `_` and `.`, in ASCII (an internationalized name in its `xn--` form) |
 | `hub` | required | Virtual hub name |
 | `user` | required | User name |
 | `password` | empty | Password. Empty means anonymous authentication |
@@ -127,7 +127,8 @@ routes = ["10.20.0.0/16", "192.168.50.0/24"]
 default_gateway = false
 ```
 
-- The VPN subnet itself is always reachable.
+- The VPN subnet itself is always reachable. A subnet from DHCP wider than `/8` is refused (a mask such as `128.0.0.0` would send half of the Internet to the hub), and so is a subnet of public addresses, unless `accept_public_routes` or `default_gateway` is set: the profile fails to connect with a message.
+- Neither a pushed route nor the VPN subnet may take over the router or a DNS server of a network this computer is already on (the local network, another VPN): a `/32` to your router, or a `/25` inside your `/24` that holds it, is ignored, or refused for the subnet. A wider route does not take it over (the existing route stays) and is accepted; one of the same size is accepted on macOS, where the existing route stays, and refused on Linux, where the VPN's route would win. Other hosts of a local network are not protected: a hub may use part of a wide network you are on, such as a `10.0.0.0/8` guest Wi-Fi or a Docker bridge. Nor are special ranges accepted (`127.0.0.0/8`, `169.254.0.0/16`, multicast). To use a route anyway, put it in `routes`.
 - **Routes pushed by the hub** (DHCP options 121 and 249) are applied automatically if they lead to a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`). Routes wider than `/8` are always ignored, so a hub, or another client on it answering DHCP, cannot take all your traffic. Use `default_gateway` for that.
 - `accept_public_routes = true`: also apply pushed routes to public addresses. Only for a hub you trust: a route such as `8.0.0.0/8` holds `8.8.8.8` and would send your DNS lookups through the hub. Ignored routes are listed in the log.
 - `routes`: extra networks to send through the VPN. They go through the gateway (from DHCP or `static.gateway`).
@@ -157,6 +158,8 @@ Domains must be plain host names. resecon configures DNS through `scutil` on mac
 
 A domain pushed by the hub sends every lookup under it to the hub's DNS servers, even when `dns` is off: so a pushed domain is used only if it is a plain host name and not a public suffix, under which anyone can register names. Names outside the public DNS (`corp`, `lan`, `internal`, `home.arpa`) are fine. Ignored domains are listed in the log.
 
+Any other domain the hub pushes is used, including a public one such as `example.com`: lookups of names under it then go to the hub's DNS servers, which can answer what they like (HTTPS still checks certificates). To use only the domains you chose, set `dns_domains`: they replace the pushed ones.
+
 ## SOCKS5 proxy
 
 These settings apply to `socks` mode.
@@ -172,6 +175,8 @@ allow_remote = false        # true: listen on an address other computers can rea
 Names are resolved on the VPN side, so `socks5h://` works: for example `curl -x socks5h://127.0.0.1:1080 http://intranet.corp.example/`.
 
 `listen` must be on this computer (`127.0.0.1`, `::1` or `localhost`). Otherwise anyone on your network could use the proxy to reach the VPN, so another address needs `allow_remote = true` together with a user name and password. A profile that does not follow this fails to connect with a message.
+
+On this computer, every program and every user account can use a proxy without a user name: on a computer shared with other people, set `username` and `password`.
 
 ## Port forwarding
 
@@ -189,7 +194,11 @@ target = "build.corp.example:22"
 
 Then connect your RDP client to `127.0.0.1:13389`.
 
-`listen` must be on this computer (`127.0.0.1`, `::1` or `localhost`). A forward has no password: anyone who reaches it reaches the target through the VPN. To listen on another address anyway, set `allow_remote = true` in that `[[profile.forward]]`.
+`listen` must be on this computer (`127.0.0.1`, `::1` or `localhost`). A forward has no password: anyone who reaches it reaches the target. To listen on another address anyway, set `allow_remote = true` in that `[[profile.forward]]`.
+
+In `socks` mode the target is always reached through the VPN. In `nic` mode it is reached with the computer's own routes: through the VPN for addresses routed there, directly otherwise. So a forward open to the network (`allow_remote`) to `127.0.0.1` or to a host of your local network makes that service reachable by other computers.
+
+`listen` takes a port number (`0` lets the system choose), not a service name such as `http`. Ports below 1024 (for SOCKS5 too) can only be set in the config file, by an administrator: the daemon runs as root and could otherwise take the port of a service of this computer. The app keeps such a port once it is in the file.
 
 ## Server certificate
 
@@ -232,6 +241,13 @@ The app and the `resecon` command talk to the daemon through a Unix socket. You 
 [api]
 socket = "/var/run/resecon.sock"   # default for the system daemon
 group = "admin"                    # group allowed to use the socket
+lock_profiles = false              # true: profiles change only in this file
 ```
+
+With `lock_profiles = true`, the daemon refuses every change to the profiles through the socket: adding, editing or deleting one, and trusting a new server certificate. The app and `resecon` can still connect, disconnect and reorder them. It is meant for a company that deploys the profiles: a program running under an account allowed to use the socket can then no longer add a profile that sends the computer's traffic or DNS to a server of its own. Edit the file as root and run `sudo resecon reload` to change a profile.
+
+As root, the daemon reads the file only if it, and every folder above it, belongs to root and only root can write them; otherwise it starts without profiles and logs why. `service install` checks the same before registering the system daemon. A config file readable by other users (after an edit with `sudo vim`, say) is made readable by its owner only when the daemon loads it.
+
+The `[api]` settings apply even when a profile has an error. If the file cannot be read at all, only root can use the socket until it is fixed (`sudo resecon reload`). On Linux, `sudo resecon reload` applies a new `group` and closes the connections opened before (the app reconnects if its user is still allowed); on macOS, run `sudo resecon service install` after changing it, which restarts the daemon.
 
 See [Daemon](daemon.md) for the defaults and for permissions.

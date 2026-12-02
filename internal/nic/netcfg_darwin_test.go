@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -161,5 +162,22 @@ func TestKeptRoutesAreCleanedUpAfterACrash(t *testing.T) {
 	rt.bypass(server, "192.168.1.1")
 	if b, err := os.ReadFile(keptRoutesFile); err == nil && strings.Contains(string(b), "203.0.113.5") {
 		t.Errorf("recorded a route resecon did not add: %s", b)
+	}
+}
+
+func TestParseNetstatGateways(t *testing.T) {
+	out := `Routing tables
+
+Internet:
+Destination        Gateway            Flags               Netif Expire
+default            10.177.193.126     UGScg                 en0
+10.7.99/24         link#27            USc                 utun4
+10.176.1.177       10.176.1.177       UH                  utun4
+10.20/16           10.99.0.1          UGSc                utun7
+192.168.1          link#12            UCS                   en0      !
+`
+	want := []netip.Addr{netip.MustParseAddr("10.177.193.126"), netip.MustParseAddr("10.99.0.1")}
+	if got := parseNetstatGateways(out); !slices.Equal(got, want) {
+		t.Errorf("parseNetstatGateways = %v, want %v", got, want)
 	}
 }

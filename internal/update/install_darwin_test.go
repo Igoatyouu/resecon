@@ -68,7 +68,7 @@ func releaseZip(t *testing.T, bundle, version string) (string, string) {
 
 func runInstallScript(t *testing.T, zip, sum, version, target string) error {
 	t.Helper()
-	out, err := exec.Command("/bin/sh", "-c", installScript(zip, sum, version, target, false, false)).CombinedOutput()
+	out, err := exec.Command("/bin/sh", "-c", installScript(zip, sum, version, target, false)).CombinedOutput()
 	if err != nil {
 		t.Logf("script: %v: %s", err, out)
 	}
@@ -121,23 +121,46 @@ func TestInstallScriptChecksTheArchiveAgain(t *testing.T) {
 }
 
 func TestInstallScriptRegistersTheDaemonAgain(t *testing.T) {
-	s := installScript("/tmp/u.zip", strings.Repeat("ab", 32), "1.0.0", "/Applications/resecon.app", true, false)
+	s := installScript("/tmp/u.zip", strings.Repeat("ab", 32), "1.0.0", "/Applications/resecon.app", true)
 	for _, want := range []string{
 		"/Library/LaunchDaemons/io.github.igoatyouu.resecon.plist",
 		// The root daemon's binary is copied from the checked copy, which only root can write,
 		// not from the installed app
-		`"$new/Contents/MacOS/resecon" service install -config "$cfg"`,
+		`/bin/cp "$new/Contents/MacOS/resecon" "$stage/resecon"`,
+		`"$stage/resecon" service install -config "$cfg"`,
 		"/usr/bin/mktemp -d /private/tmp/resecon-update.",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("script lacks %s:\n%s", want, s)
 		}
 	}
-	// The user daemon runs as the user, from the installed app (the checked copy is deleted)
-	if s := installScript("/a.zip", "ab", "1.0.0", "/b.app", false, true); !strings.Contains(s, `"$target/Contents/MacOS/resecon" service install --user`) {
-		t.Errorf("user service not registered again from the app:\n%s", s)
+	// The user daemon is registered by the app, as the user (never by a script that may run as root)
+	if s := installScript("/a.zip", "ab", "1.0.0", "/b.app", false); strings.Contains(s, "service install") {
+		t.Errorf("no system daemon, but the script registers one:\n%s", s)
 	}
-	if s := installScript("/a.zip", "ab", "1.0.0", "/b.app", false, false); strings.Contains(s, "service install") {
-		t.Errorf("no service installed, but the script registers one:\n%s", s)
+}
+
+// As root, the script writes nothing in the app's folder, which the user may be able to change:
+// the app is prepared in the stage and renamed into place, and a link left in its place is
+// replaced, not followed.
+func TestInstallScriptReplacesALinkInsteadOfFollowingIt(t *testing.T) {
+	zip, sum := releaseZip(t, bundleID, "9.9.9")
+	dir := t.TempDir()
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "resecon.app")
+	if err := os.Symlink(elsewhere, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := runInstallScript(t, zip, sum, "9.9.9", target); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(target); err != nil || !fi.IsDir() {
+		t.Errorf("target is not the new app: %v %v", fi, err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("the script wrote through the link: %v", entries)
 	}
 }

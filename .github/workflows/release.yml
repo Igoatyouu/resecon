@@ -46,6 +46,12 @@ jobs:
             os: ubuntu-latest
             goos: linux
             goarch: arm64
+    # id-token and attestations: the build provenance of the zip this job builds (Attest step),
+    # signed for this job, so that --deny-self-hosted-runners checks the runner that built it.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     # Matrix values for the scripts, read from the environment like TAG
     # (GUI is "false" for the entries without gui). GOOS/GOARCH stay on the steps
     # that need them, so that tools installed with go install are built for the host.
@@ -60,6 +66,12 @@ jobs:
           if ! [[ "$TAG" =~ $re ]]; then
             echo "::error::the release tag must look like vX.Y.Z or vX.Y.Z-rc.N"
             printf 'tag: %q\n' "$TAG"
+            exit 1
+          fi
+          # The provenance attestation records the ref the workflow runs on: it must be the tag,
+          # so that sign-release.sh can check the zips were built from it
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::run the workflow on the tag: gh workflow run Release --ref $TAG -f tag=$TAG"
             exit 1
           fi
 
@@ -150,6 +162,15 @@ jobs:
           unzip -l "$asset"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
 
+      # Build provenance (Sigstore, signed by GitHub for this workflow, this tag and its commit, on a
+      # GitHub-hosted runner): sign-release.sh checks it before signing, so the release key signs
+      # only zips this workflow built from the tag the maintainer has. Artifact attestations need a
+      # public repository, or GitHub Enterprise Cloud for a private one.
+      - name: Attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.asset }}
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
@@ -172,6 +193,12 @@ jobs:
           if ! [[ "$TAG" =~ $re ]]; then
             echo "::error::the release tag must look like vX.Y.Z or vX.Y.Z-rc.N"
             printf 'tag: %q\n' "$TAG"
+            exit 1
+          fi
+          # The provenance attestation records the ref the workflow runs on: it must be the tag,
+          # so that sign-release.sh can check the zips were built from it
+          if [ "$GITHUB_REF" != "refs/tags/$TAG" ]; then
+            echo "::error::run the workflow on the tag: gh workflow run Release --ref $TAG -f tag=$TAG"
             exit 1
           fi
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -32,7 +33,15 @@ type Config struct {
 type API struct {
 	Socket string `toml:"socket,omitempty" json:"socket,omitempty"` // 空なら既定
 	Group  string `toml:"group,omitempty" json:"group,omitempty"`   // ソケットを操作できるグループ (root 実行時)
+	// LockProfiles refuses every change to the profiles through the socket (adding, editing,
+	// deleting, trusting a certificate): they change only by editing this file as root. For a
+	// company that deploys the profiles: a program running as a member of the socket's group can
+	// then only connect and disconnect them, not send the computer's traffic to a server of its own.
+	LockProfiles bool `toml:"lock_profiles,omitempty" json:"lock_profiles,omitempty"`
 }
+
+// ErrProfilesLocked is returned for a change to the profiles while [api] lock_profiles is set.
+var ErrProfilesLocked = errors.New(i18n.T("cfg.profilesLocked"))
 
 // Profile は 1 つの VPN 接続設定。
 type Profile struct {
@@ -266,6 +275,32 @@ func asciiLower(s string) string {
 	}, s)
 }
 
+// validHost reports whether host is an IP address or a host name made of letters, digits, '-', '_'
+// and '.'. The server name goes into the CONNECT request sent to the proxy and into the TLS check:
+// a line break, a space or a '/' must never get there.
+func validHost(host string) bool {
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.Zone() == ""
+	}
+	return len(host) <= 253 && hostRe.MatchString(host)
+}
+
+var hostRe = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]*[A-Za-z0-9_])?)*\.?$`)
+
+// validPort reports whether port is a TCP port number (1-65535).
+func validPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535 && port == strconv.Itoa(n)
+}
+
+// validListen reports whether addr is a listen address host:port with a port number (0 lets the
+// system pick one; a service name such as "http" is refused, the system would turn it into a port
+// below 1024) and an empty host, an IP address or a host name.
+func validListen(addr string) bool {
+	host, port, err := net.SplitHostPort(addr)
+	return err == nil && (port == "0" || validPort(port)) && (host == "" || validHost(host))
+}
+
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
@@ -366,6 +401,40 @@ func (p *Profile) CheckListeners() error {
 	return nil
 }
 
+// CheckNewPrivilegedPorts refuses SOCKS5 and port-forward ports below 1024 that old (nil for a new
+// profile) did not already listen on. The system daemon runs as root and could take such a port
+// before the program it belongs to (a local DNS or print server, say): only root sets one, in the
+// config file. Profiles saved through the daemon's socket are checked; the file is not. Normalize
+// already requires port numbers (a service name such as "http" would get past this check).
+func (p *Profile) CheckNewPrivilegedPorts(old *Profile) error {
+	had := map[string]bool{}
+	if old != nil {
+		for _, l := range old.listenAddrs() {
+			had[l] = true
+		}
+	}
+	for _, l := range p.listenAddrs() {
+		_, port, err := net.SplitHostPort(l)
+		n, perr := strconv.Atoi(port)
+		if (err != nil || perr != nil || (n >= 1 && n < 1024)) && !had[l] {
+			return i18n.Errorf("cfg.privilegedPort", l)
+		}
+	}
+	return nil
+}
+
+// listenAddrs are the addresses p listens on (SOCKS5, port forwards).
+func (p *Profile) listenAddrs() []string {
+	var out []string
+	if p.Mode == ModeSocks && p.Socks.Listen != "" {
+		out = append(out, p.Socks.Listen)
+	}
+	for _, f := range p.Forwards {
+		out = append(out, f.Listen)
+	}
+	return out
+}
+
 // isLoopback reports whether the listen address hostport only accepts connections from this computer.
 func isLoopback(hostport string) bool {
 	host, _, err := net.SplitHostPort(hostport)
@@ -412,6 +481,22 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
+// LoadAPI reads only the [api] section of the config file, for when the profiles have an error:
+// the daemon and 'service install' must still use the socket settings it gives (a group narrower
+// than the default, say) rather than fall back to the defaults.
+func LoadAPI(path string) (*API, error) {
+	var c struct {
+		API API `toml:"api"`
+	}
+	if _, err := toml.DecodeFile(path, &c); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return &API{}, nil
+		}
+		return nil, err
+	}
+	return &c.API, nil
+}
+
 func (c *Config) normalize() error {
 	return c.Validate()
 }
@@ -448,8 +533,12 @@ func (p *Profile) Normalize() error {
 	}
 	// Non-ASCII names could pass for another name in comparisons (see serverKey); IDNs are written
 	// in their xn-- form
-	if host, _, _ := net.SplitHostPort(p.Server); !isASCII(host) {
+	host, port, _ := net.SplitHostPort(p.Server)
+	if !isASCII(host) {
 		return i18n.Errorf("cfg.nonASCIIHost", host)
+	}
+	if !validHost(host) || !validPort(port) {
+		return i18n.Errorf("cfg.invalidServer", p.Server)
 	}
 	if p.Hub == "" {
 		return i18n.Errorf("cfg.hubRequired")
@@ -473,12 +562,18 @@ func (p *Profile) Normalize() error {
 		if !isASCII(u.Hostname()) {
 			return i18n.Errorf("cfg.nonASCIIHost", u.Hostname())
 		}
+		if !validHost(u.Hostname()) || !validPort(u.Port()) {
+			return i18n.Errorf("cfg.invalidProxy", redactedURL(p.Proxy))
+		}
 	}
 	if p.Auth != "" && p.Auth != AuthRadius {
 		return i18n.Errorf("cfg.unknownAuth", p.Auth)
 	}
 	if p.Mode == ModeSocks && p.Socks.Listen == "" {
 		p.Socks.Listen = "127.0.0.1:1080"
+	}
+	if p.Socks.Listen != "" && !validListen(p.Socks.Listen) {
+		return i18n.Errorf("cfg.invalidSocksListen", p.Socks.Listen)
 	}
 	if err := p.Static.validate(); err != nil {
 		return err
@@ -498,7 +593,7 @@ func (p *Profile) Normalize() error {
 		return i18n.Errorf("cfg.socksPasswordNeedsUser")
 	}
 	for _, f := range p.Forwards {
-		if _, _, err := net.SplitHostPort(f.Listen); err != nil {
+		if !validListen(f.Listen) {
 			return i18n.Errorf("cfg.invalidForwardListen", f.Listen)
 		}
 		if _, _, err := net.SplitHostPort(f.Target); err != nil {
@@ -509,8 +604,11 @@ func (p *Profile) Normalize() error {
 }
 
 // Save は設定をファイルに書く (0600)。コメントは保持されない。
+// The new content goes to a temporary file with a random name, created by this call (never an
+// existing file, nor a link someone left there), which then replaces path.
 func Save(path string, c *Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	var b strings.Builder
@@ -518,11 +616,23 @@ func Save(path string, c *Config) error {
 	if err := toml.NewEncoder(&b).Encode(c); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".config-*.toml") // mode 0600
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	defer os.Remove(tmp.Name()) // no-op once renamed
+	if _, err := tmp.WriteString(b.String()); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // ProxyURL はプロキシ URL (未設定なら nil)。
