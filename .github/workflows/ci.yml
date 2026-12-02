@@ -35,7 +35,7 @@ jobs:
           GOOS=darwin go vet ./internal/... ./cmd/resecon
 
   build-gui-macos:
-    runs-on: macos-14
+    runs-on: macos-latest # the runner the release builds on (macos-14 was retired)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
