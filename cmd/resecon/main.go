@@ -24,6 +24,8 @@ func main() {
 		err = runConnect(args)
 	case "disconnect", "down":
 		err = runDisconnect(args)
+	case "trust":
+		err = runTrust(args)
 	case "reload":
 		err = runReload(args)
 	case "service":

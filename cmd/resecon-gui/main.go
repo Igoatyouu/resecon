@@ -47,6 +47,10 @@ type gui struct {
 	newEditor []*profileEditor
 	poll      chan struct{}
 
+	certShown   map[string]bool // refused certificates already asked about (certPromptKey)
+	certOffered bool            // the offer to turn the certificate check on was shown
+	trustDone   chan<- string   // tests only: gets the profile name once a trust reached the open windows
+
 	update         *update.Release // newer release found on GitHub (nil if none)
 	updating       bool            // downloading or installing it
 	updateOffered  string          // version already offered in this session (offered once)
@@ -76,7 +80,7 @@ func main() {
 	if !ok {
 		log.Fatal("system tray is not supported on this platform")
 	}
-	g := &gui{app: a, desk: desk, client: api.NewClient(daemonSocket()), menu: fyne.NewMenu("resecon"), poll: make(chan struct{}, 1), editors: map[string]*profileEditor{}, opening: map[string]bool{}}
+	g := &gui{app: a, desk: desk, client: api.NewClient(daemonSocket()), menu: fyne.NewMenu("resecon"), poll: make(chan struct{}, 1), editors: map[string]*profileEditor{}, opening: map[string]bool{}, certShown: map[string]bool{}}
 	// 起動中にアプリをもう一度開いた (Launchpad 等) / 別の resecon-gui が起動された → 接続マネージャを出す
 	onReopen = func() { fyne.Do(g.openManager) }
 	if instance != nil {
@@ -179,6 +183,8 @@ func (g *gui) apply(st []engine.Status) {
 	if g.manager != nil {
 		g.manager.updateStatus(st)
 	}
+	g.showCertPrompts(st)
+	g.offerCertCheck()
 	for name, e := range g.editors {
 		if findStatus(st, name) == nil {
 			// 削除された。同名で作り直された接続設定に古いウィンドウを使い回さないよう外す
@@ -279,7 +285,9 @@ func (g *gui) render() {
 		up.Disabled = g.updating
 		items = append(items, up)
 	}
-	items = append(items, checkNow, autoCheck)
+	if update.Enabled() {
+		items = append(items, checkNow, autoCheck)
+	}
 	// Fyne は最後の項目が IsQuit でないと「Quit」を勝手に足すので、GUI だけの終了を最後に置く
 	quit := fyne.NewMenuItem(i18n.T("tray.quit"), g.app.Quit)
 	quit.IsQuit = true
@@ -451,6 +459,7 @@ func (g *gui) openManager() {
 	if g.offerOnManager {
 		g.showUpdate()
 	}
+	g.offerCertCheck()
 }
 
 func (g *gui) showManagerWindow() {

@@ -1,16 +1,20 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/Igoatyouu/resecon/internal/api"
+	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/engine"
 	"github.com/Igoatyouu/resecon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/transport"
 )
 
 func client() *api.Client { return api.NewClient(api.ClientSocket()) }
@@ -59,7 +63,13 @@ func printDetail(s engine.Status) {
 	row("detail.server", s.Server)
 	row("detail.hubUser", s.Hub+" / "+s.User)
 	row("detail.state", fmt.Sprintf("%s (%s)", s.State, s.Since.Local().Format(time.DateTime)))
+	if k := certCheckKey[s.CertCheck]; k != "" {
+		row("detail.certCheck", i18n.T(k))
+	}
 	row("detail.error", s.Error)
+	if s.Cert != nil {
+		row("detail.refusedCert", transport.FormatFingerprint(s.Cert.SHA256))
+	}
 	row("detail.session", s.Session)
 	row("detail.serverInfo", s.ServerInfo)
 	row("detail.interface", s.Interface)
@@ -76,6 +86,13 @@ func printDetail(s engine.Status) {
 		row("detail.sent", i18n.T("detail.traffic", fmt.Sprintf("%d bytes", s.BytesOut), s.PacketsOut))
 	}
 	tw.Flush()
+}
+
+// certCheckKey is the message of each certificate check (engine.Status.CertCheck).
+var certCheckKey = map[string]string{
+	config.CertCheckSystem: "certCheck.system",
+	config.CertCheckPinned: "certCheck.pinned",
+	config.CertCheckOff:    "certCheck.off",
 }
 
 func dash(s string) string {
@@ -121,15 +138,97 @@ func runConnect(args []string) error {
 		}
 		return err
 	}
-	switch final.State {
-	case engine.StateConnected:
-	case engine.StateFailed:
+	switch {
+	case final.State == engine.StateConnected:
+	case final.Cert != nil && final.Cert.Problem == engine.CertUntrusted:
+		return i18n.Errorf("cli.certUntrusted", final.Name, transport.FormatFingerprint(final.Cert.SHA256), final.Name)
+	case final.Cert != nil:
+		return i18n.Errorf("cli.certChanged", final.Name, transport.FormatFingerprint(final.Cert.SHA256))
+	case final.State == engine.StateFailed:
 		return i18n.Errorf("cli.connectStopped", final.Name, final.Error)
 	default:
 		return i18n.Errorf("cli.connectFailed", final.State, final.Error, final.Name)
 	}
 	fmt.Println(i18n.T("cli.connected", final.Name, final.Address))
 	return nil
+}
+
+// runTrust pins the certificate that the last connection attempt of a profile refused, then
+// connects. With a fingerprint argument (from the server's administrator), it checks that the
+// server presented that one; without, it shows the certificate and asks.
+func runTrust(args []string) error {
+	if len(args) < 1 || len(args) > 2 {
+		return fmt.Errorf("usage: resecon trust <profile> [sha256]")
+	}
+	name := args[0]
+	c, cancel := ctx()
+	defer cancel()
+	cl := client()
+	st, err := cl.Status(c)
+	if err != nil {
+		return err
+	}
+	var s *engine.Status
+	for i := range st {
+		if st[i].Name == name {
+			s = &st[i]
+		}
+	}
+	switch {
+	case s == nil:
+		return i18n.Errorf("cli.noSuchProfile", name)
+	case s.Cert == nil:
+		return i18n.Errorf("cli.noPendingCert", name, name)
+	case s.Cert.Problem != engine.CertUntrusted:
+		return i18n.Errorf("cli.certChanged", name, transport.FormatFingerprint(s.Cert.SHA256))
+	}
+	fp := s.Cert.SHA256
+	if len(args) == 2 {
+		if transport.NormalizeFingerprint(args[1]) != fp {
+			return i18n.Errorf("cli.certOther", name, transport.FormatFingerprint(fp))
+		}
+	} else {
+		fmt.Print(i18n.T("cli.certDetails", name, transport.FormatFingerprint(fp), s.Cert.Subject, s.Cert.Issuer, s.Cert.NotAfter.Local().Format(time.DateOnly)))
+		var answer string
+		fmt.Scanln(&answer)
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			fmt.Println(i18n.T("cli.notTrusted"))
+			return nil
+		}
+	}
+	// A saved password is not sent to a certificate it was not saved with: the daemon wants it
+	var password string
+	if s.PasswordSaved {
+		password, _ = readSecret(i18n.T("cli.passwordPrompt", name))
+	}
+	tc, cancel2 := ctx()
+	defer cancel2()
+	if err := cl.TrustCert(tc, name, fp, password); err != nil {
+		return err
+	}
+	fmt.Println(i18n.T("cli.trusted", name))
+	return runConnect([]string{name})
+}
+
+// readSecret asks for a secret on the terminal without showing it, or reads a line from standard
+// input when it is not a terminal.
+func readSecret(prompt string) (string, error) {
+	fmt.Fprint(os.Stderr, prompt)
+	hide := exec.Command("stty", "-echo")
+	hide.Stdin = os.Stdin
+	if hide.Run() == nil {
+		defer func() {
+			show := exec.Command("stty", "echo")
+			show.Stdin = os.Stdin
+			show.Run()
+			fmt.Fprintln(os.Stderr)
+		}()
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", err
+	}
+	return strings.TrimRight(line, "\r\n"), nil
 }
 
 func runDisconnect(args []string) error {

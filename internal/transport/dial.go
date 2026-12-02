@@ -27,6 +27,9 @@ type Options struct {
 	PinSHA256          string
 
 	Timeout time.Duration // TCP 接続〜TLS ハンドシェイクまで
+
+	// Network is "tcp4" to connect over IPv4 only (to the server, or to the proxy). Empty: "tcp".
+	Network string
 }
 
 // ErrProxyAuth はプロキシ認証の失敗。
@@ -44,11 +47,15 @@ func Dial(ctx context.Context, opts Options) (*tls.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	network := opts.Network
+	if network == "" {
+		network = "tcp"
+	}
 
 	var d net.Dialer
 	var raw net.Conn
 	if opts.Proxy != nil {
-		raw, err = d.DialContext(ctx, "tcp", opts.Proxy.Host)
+		raw, err = d.DialContext(ctx, network, opts.Proxy.Host)
 		if err != nil {
 			return nil, fmt.Errorf("connect to proxy: %w", err)
 		}
@@ -57,33 +64,99 @@ func Dial(ctx context.Context, opts Options) (*tls.Conn, error) {
 			return nil, err
 		}
 	} else {
-		raw, err = d.DialContext(ctx, "tcp", opts.Server)
+		raw, err = d.DialContext(ctx, network, opts.Server)
 		if err != nil {
 			return nil, err
 		}
 	}
 
 	cfg := &tls.Config{ServerName: host}
-	if opts.InsecureSkipVerify || opts.PinSHA256 != "" {
+	switch pin := NormalizeFingerprint(opts.PinSHA256); {
+	case pin != "":
 		// SoftEther サーバは自己署名証明書が普通なので、ピン留めは独自に検証する
 		cfg.InsecureSkipVerify = true
-		pin := strings.ToLower(strings.ReplaceAll(opts.PinSHA256, ":", ""))
 		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
-			if pin == "" {
-				return nil
-			}
 			if got := CertFingerprint(cs); got != pin {
-				return fmt.Errorf("server certificate fingerprint mismatch: got %s", got)
+				return &CertMismatchError{Fingerprint: got, Pinned: pin}
 			}
 			return nil
 		}
+	case opts.InsecureSkipVerify:
+		cfg.InsecureSkipVerify = true
 	}
+	// The handshake ends before anything else is sent: a refused certificate never sees the login
 	conn := tls.Client(raw, cfg)
 	if err := conn.HandshakeContext(ctx); err != nil {
 		raw.Close()
+		var cve *tls.CertificateVerificationError
+		if errors.As(err, &cve) && len(cve.UnverifiedCertificates) > 0 {
+			return nil, newUntrustedCertError(cve)
+		}
+		var me *CertMismatchError
+		if errors.As(err, &me) {
+			return nil, me
+		}
 		return nil, fmt.Errorf("tls handshake: %w", err)
 	}
 	return conn, nil
+}
+
+// UntrustedCertError is returned when the server certificate is not pinned and the system does not
+// trust it (a self-signed certificate, usually). Nothing was sent to the server.
+type UntrustedCertError struct {
+	Fingerprint string // SHA-256 of the certificate (DER), hex
+	Subject     string
+	Issuer      string
+	NotAfter    time.Time
+	Err         error // why the system refused it
+}
+
+func newUntrustedCertError(cve *tls.CertificateVerificationError) *UntrustedCertError {
+	c := cve.UnverifiedCertificates[0]
+	sum := sha256.Sum256(c.Raw)
+	return &UntrustedCertError{
+		Fingerprint: hex.EncodeToString(sum[:]),
+		Subject:     c.Subject.String(),
+		Issuer:      c.Issuer.String(),
+		NotAfter:    c.NotAfter,
+		Err:         cve.Err,
+	}
+}
+
+func (e *UntrustedCertError) Error() string {
+	return fmt.Sprintf("the server certificate is not trusted (SHA-256 %s): %v", FormatFingerprint(e.Fingerprint), e.Err)
+}
+
+func (e *UntrustedCertError) Unwrap() error { return e.Err }
+
+// CertMismatchError is returned when the server certificate is not the pinned one. Nothing was sent
+// to the server.
+type CertMismatchError struct {
+	Fingerprint string // SHA-256 of the certificate the server presented, hex
+	Pinned      string
+}
+
+func (e *CertMismatchError) Error() string {
+	return fmt.Sprintf("the server certificate changed: SHA-256 %s, pinned %s", FormatFingerprint(e.Fingerprint), FormatFingerprint(e.Pinned))
+}
+
+// NormalizeFingerprint returns a SHA-256 fingerprint in lower-case hex without colons.
+func NormalizeFingerprint(s string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), ":", ""))
+}
+
+// FormatFingerprint writes a hex fingerprint as upper-case byte pairs separated by colons, the way
+// certificate dialogs show it.
+func FormatFingerprint(hexFP string) string {
+	s := strings.ToUpper(NormalizeFingerprint(hexFP))
+	var b strings.Builder
+	for i := 0; i < len(s); i += 2 {
+		if i > 0 {
+			b.WriteByte(':')
+		}
+		b.WriteString(s[i:min(i+2, len(s))])
+	}
+	return b.String()
 }
 
 // CertFingerprint はサーバ証明書 (リーフ) DER の SHA-256 を hex で返す。

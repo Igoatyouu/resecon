@@ -4,7 +4,9 @@ package nic
 import (
 	"net"
 	"net/netip"
+	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Igoatyouu/resecon/internal/l2"
@@ -50,6 +52,48 @@ func InterfaceName(profile string) string {
 var halfDefaults = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/1"),
 	netip.MustParsePrefix("128.0.0.0/1"),
+}
+
+// ipv6Halves are the routes that refuse IPv6 outside the local networks while the VPN is the
+// default gateway: they win over the IPv6 default route, and the local networks have more specific
+// routes.
+var ipv6Halves = []string{"::/1", "8000::/1"}
+
+// keptRoutesFile records the routes resecon adds that do not go away with the virtual NIC: with
+// default_gateway, the host routes that keep the VPN server and proxy on the normal connection, and
+// the IPv6 block. CleanupStale removes what a killed daemon left behind. Only one profile at a time
+// can be the default gateway, so the record is that profile's. /var/run is emptied at boot, like
+// the routing table.
+var keptRoutesFile = "/var/run/resecon-routes"
+
+// writeKeptRoutes records entries ("host 203.0.113.5", "inet6 ::/1").
+func writeKeptRoutes(entries []string, logf func(string, ...any)) {
+	if err := os.WriteFile(keptRoutesFile, []byte(strings.Join(entries, "\n")+"\n"), 0o644); err != nil {
+		logf("record routes: %v (if the daemon is killed, they stay until the next restart)", err)
+	}
+}
+
+// recordedKeptRoutes reads the record: host routes and IPv6 blocking routes (only routes resecon
+// adds), and whether there was a record.
+func recordedKeptRoutes() (hosts []netip.Addr, ipv6 []string, ok bool) {
+	b, err := os.ReadFile(keptRoutesFile)
+	if err != nil {
+		return nil, nil, false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		kind, v, _ := strings.Cut(strings.TrimSpace(line), " ")
+		switch kind {
+		case "host":
+			if a, err := netip.ParseAddr(v); err == nil && a.Is4() {
+				hosts = append(hosts, a)
+			}
+		case "inet6":
+			if slices.Contains(ipv6Halves, v) {
+				ipv6 = append(ipv6, v)
+			}
+		}
+	}
+	return hosts, ipv6, true
 }
 
 // viaGateway は経路 p を VPN 側ゲートウェイ経由にすべきか。

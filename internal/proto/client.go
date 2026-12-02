@@ -30,6 +30,9 @@ const (
 
 	connectingTimeout = 15 * time.Second
 	maxNoop           = 30
+
+	// maxControlPack bounds the Hello and Welcome packs (a few KB in practice).
+	maxControlPack = 8 << 20
 )
 
 // LoginConfig は認証情報。
@@ -229,7 +232,7 @@ func readPackResponse(br *bufio.Reader) (*Pack, error) {
 		return nil, fmt.Errorf("http status %s", resp.Status)
 	}
 	n, err := strconv.Atoi(resp.Header.Get("Content-Length"))
-	if err != nil || n <= 0 || n > 512<<20 {
+	if err != nil || n <= 0 || n > maxControlPack {
 		return nil, fmt.Errorf("invalid content-length %q", resp.Header.Get("Content-Length"))
 	}
 	return ReadPack(resp.Body, n)

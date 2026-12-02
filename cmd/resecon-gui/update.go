@@ -43,6 +43,9 @@ func (g *gui) toggleAutoCheck() {
 // updateLoop checks GitHub at start and then once a day, while automatic checks are on.
 // It only ever offers the update: nothing is downloaded until the user says so.
 func (g *gui) updateLoop() {
+	if !update.Enabled() {
+		return // this build does not check (see update.Repo)
+	}
 	time.Sleep(firstCheck)
 	for {
 		var auto bool
@@ -71,6 +74,14 @@ func (g *gui) checkUpdate(manual bool) {
 			log.Printf("update check: %v", err)
 			if manual {
 				g.showInfo(i18n.T("update.noUpdateTitle"), i18n.T("update.checkFailed", err))
+			}
+			return
+		}
+		if update.SignatureRequired() && !rel.Signed() && update.Newer(rel.Version, version) {
+			// Not signed yet (it is signed after it is published): offer it once it is
+			log.Printf("update: resecon %s is not signed yet", rel.Version)
+			if manual {
+				g.showInfo(i18n.T("update.noUpdateTitle"), i18n.T("update.unsigned", rel.Version))
 			}
 			return
 		}
@@ -104,7 +115,8 @@ func (g *gui) checkUpdate(manual bool) {
 // canInstall reports whether this build can install rel itself (a macOS app from a release, with
 // a checksum published by GitHub); otherwise the dialog links to the release page.
 func canInstall(rel *update.Release) bool {
-	return update.CanInstall && update.CurrentApp() != "" && rel.Asset != nil && rel.Asset.SHA256 != ""
+	return update.CanInstall && update.CurrentApp() != "" && rel.Asset != nil && rel.Asset.SHA256 != "" &&
+		(!update.SignatureRequired() || rel.Signed())
 }
 
 // showUpdate shows the available update in the connection manager. Never forced: Later and Skip
@@ -183,8 +195,15 @@ func (g *gui) installUpdate(rel *update.Release) {
 				return err
 			}
 			defer os.RemoveAll(dir)
+			asset := rel.Asset
+			if update.SignatureRequired() {
+				// Before anything from the download runs: the checksums must carry the release key
+				if asset, err = update.SignedAsset(context.Background(), rel, userAgent()); err != nil {
+					return err
+				}
+			}
 			last := -1
-			zipPath, err := update.Download(context.Background(), rel.Asset, dir, userAgent(), func(done, total int64) {
+			zipPath, err := update.Download(context.Background(), asset, dir, userAgent(), func(done, total int64) {
 				if pct := int(done * 100 / max(total, 1)); pct != last {
 					last = pct
 					fyne.Do(func() { bar.SetValue(float64(pct) / 100) })
@@ -202,7 +221,7 @@ func (g *gui) installUpdate(rel *update.Release) {
 				return err
 			}
 			step(i18n.T("update.installing"))
-			if err := update.Install(app, target, i18n.T("update.authPrompt", rel.Version)); err != nil {
+			if err := update.Install(zipPath, asset.SHA256, rel.Version, target, i18n.T("update.authPrompt", rel.Version)); err != nil {
 				return err
 			}
 			return update.Relaunch(target)

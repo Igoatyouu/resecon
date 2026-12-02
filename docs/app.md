@@ -64,9 +64,15 @@ On Linux, use Ctrl instead of Cmd.
 3. Choose the mode and the address source (**DHCP** or **Static**). Only the fields that apply are shown.
 4. Click **Save**. The daemon writes the [config file](configuration.md) and applies the change at once.
 
-When you edit an existing profile, leaving the password empty keeps the saved one.
+When you edit an existing profile, leaving the password empty keeps the saved one, as long as the server, hub, user, authentication, proxy and certificate check stay the same. If you change one of them, type the password again: otherwise whoever can edit your profiles could send it to a server of their choice. The **Proxy password** field works the same way for the proxy.
 
-New profiles start with **Do not verify the certificate** ticked, because SoftEther servers usually have a self-signed certificate that your system does not trust. Anyone able to intercept the connection could then read it, and with RADIUS / NT domain authentication, your password. Paste the server certificate's SHA-256 in **Certificate** to pin it: a pinned certificate is always checked, even with the box ticked. [Server certificate](configuration.md#server-certificate) shows how to get it.
+### Server certificate
+
+New profiles check the server certificate. The first time you connect to a server with a self-signed certificate (usual with SoftEther), the connection stops before anything is sent, and **Unknown Server Certificate** shows its SHA-256 fingerprint. Compare it with the one the server's administrator gave you, then click **Trust and Connect**: the fingerprint is saved in **Certificate** and checked at every connection. If the profile has a saved password, the dialog asks for it: a saved password is never sent to a certificate it was not saved with, so that no other program can trust a certificate in your place and receive it.
+
+If a server later presents another certificate, **Server Certificate Changed** says so and nothing connects: someone may be impersonating the server. Ask its administrator before you change the fingerprint in **Certificate**.
+
+Ticking **Do not verify the certificate** asks for confirmation first: without the check, anyone able to intercept the connection could pretend to be the server and capture your password or your traffic. When profiles have the check off (resecon 0.5.2 created new profiles that way), the connection manager offers to turn it on; **Keep Off** stops asking for those profiles. See [Server certificate](configuration.md#server-certificate).
 
 ![Profile properties](images/en/properties.png)
 

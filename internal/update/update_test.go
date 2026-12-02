@@ -168,3 +168,46 @@ func TestExtractApp(t *testing.T) {
 		t.Error("archive without the app accepted")
 	}
 }
+
+func TestParseReleaseFindsTheSignature(t *testing.T) {
+	prefix := "https://github.com/Igoatyouu/resecon/releases/download/v0.6.0/"
+	r := apiJSON("v0.6.0", "resecon-v0.6.0-macos-arm64.zip", prefix+"resecon-v0.6.0-macos-arm64.zip", "sha256:"+strings.Repeat("ab", 32))
+	add := func(name, url string) {
+		r.Assets = append(r.Assets, struct {
+			Name   string `json:"name"`
+			URL    string `json:"browser_download_url"`
+			Size   int64  `json:"size"`
+			Digest string `json:"digest"`
+		}{name, url, 100, ""})
+	}
+	add("SHA256SUMS", prefix+"SHA256SUMS")
+	rel, err := parseRelease(&r, "macos-arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.Signed() {
+		t.Error("a release without SHA256SUMS.sig counts as signed")
+	}
+	add("SHA256SUMS.sig", "https://evil.example/SHA256SUMS.sig")
+	if rel, _ := parseRelease(&r, "macos-arm64"); rel.Signed() {
+		t.Error("a signature hosted elsewhere was accepted")
+	}
+	r.Assets = r.Assets[:len(r.Assets)-1]
+	add("SHA256SUMS.sig", prefix+"SHA256SUMS.sig")
+	if rel, _ := parseRelease(&r, "macos-arm64"); !rel.Signed() || rel.Sums.URL != prefix+"SHA256SUMS" {
+		t.Errorf("signature not found: %+v %+v", rel.Sums, rel.SumsSig)
+	}
+}
+
+// A build made with -ldflags "-X github.com/Igoatyouu/resecon/internal/update.Repo=" never checks.
+func TestUpdatesCanBeTurnedOff(t *testing.T) {
+	old := Repo
+	Repo = ""
+	defer func() { Repo = old }()
+	if Enabled() {
+		t.Error("Enabled with no repository")
+	}
+	if _, err := Latest(context.Background(), "test"); err == nil {
+		t.Error("Latest checked with no repository")
+	}
+}

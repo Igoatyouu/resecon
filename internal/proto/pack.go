@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 )
 
 // PACK の値型。docs/PROTOCOL.md §2 参照。
@@ -192,6 +193,7 @@ func UnmarshalPack(data []byte) (*Pack, error) {
 		return nil, fmt.Errorf("pack: too many elements (%d)", n)
 	}
 	p := NewPack()
+	seen := make(map[string]struct{}, min(n, 1024)) // foldKey of the names: duplicates (find is linear)
 	for i := uint32(0); i < n; i++ {
 		nameLen, err := r.u32()
 		if err != nil {
@@ -254,12 +256,26 @@ func UnmarshalPack(data []byte) (*Pack, error) {
 			}
 			e.Values = append(e.Values, v)
 		}
-		if p.find(e.Name) != nil {
+		key := foldKey(e.Name)
+		if _, dup := seen[key]; dup {
 			return nil, fmt.Errorf("pack: duplicate element %q", e.Name)
 		}
+		seen[key] = struct{}{}
 		p.elems = append(p.elems, e)
 	}
 	return p, nil
+}
+
+// foldKey maps every rune to the smallest one it folds with, so that foldKey(a) == foldKey(b)
+// exactly when strings.EqualFold(a, b), the match find uses.
+func foldKey(s string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			least = min(least, f)
+		}
+		return least
+	}, s)
 }
 
 // ReadPack は r から size バイト読んで PACK にする。

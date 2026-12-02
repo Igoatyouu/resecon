@@ -1,9 +1,16 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/engine"
@@ -32,13 +39,14 @@ func TestConfigStoreUpdateKeepsManualEditsAndPasswords(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// GUI と同じく、伏せられた状態で受け取ってユーザ名だけ変えて保存
+	// GUI と同じく、伏せられた状態で受け取って変更して保存 (the SOCKS5 port: a change that keeps
+	// the saved password; changing the user would ask for it again)
 	got := s.Profiles()
 	if len(got) != 1 || got[0].Password != "" || !got[0].PasswordSet {
 		t.Fatalf("profiles not redacted: %+v", got)
 	}
 	p := got[0]
-	p.User = "changed"
+	p.Socks.Listen = "127.0.0.1:1081"
 	if err := s.PutProfile("a", p); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +58,7 @@ func TestConfigStoreUpdateKeepsManualEditsAndPasswords(t *testing.T) {
 	if len(after.Profiles) != 2 || after.Profiles[1].Name != "manual" {
 		t.Fatalf("manual edit lost: %+v", after.Profiles)
 	}
-	if after.Profiles[0].User != "changed" || after.Profiles[0].Password != "secret" {
+	if after.Profiles[0].Socks.Listen != "127.0.0.1:1081" || after.Profiles[0].Password != "secret" {
 		t.Errorf("profile a = %+v", after.Profiles[0])
 	}
 }
@@ -112,5 +120,134 @@ func TestConfigStoreMoveProfile(t *testing.T) {
 	}
 	if err := s.MoveProfile("nope", 0); err == nil {
 		t.Error("moving an unknown profile succeeded")
+	}
+}
+
+func newStore(t *testing.T, file string) (*configStore, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := engine.NewManager()
+	m.Logf = t.Logf
+	t.Cleanup(m.Close)
+	m.Apply(cfg)
+	return &configStore{path: path, cfg: cfg, m: m}, path
+}
+
+// Someone who can reach the socket must not be able to send the saved password to their own server.
+func TestPutProfileWantsThePasswordForAnotherServer(t *testing.T) {
+	file := "[[profile]]\nname = \"a\"\nserver = \"vpn.example.com:443\"\nhub = \"VPN\"\nuser = \"u\"\npassword = \"secret\"\n"
+	s, path := newStore(t, file)
+	p := s.Profiles()[0]
+	p.Server, p.Auth, p.Insecure = "evil.example.com:443", config.AuthRadius, true
+	err := s.PutProfile("a", p)
+	var re *config.ReentryError
+	if !errors.As(err, &re) {
+		t.Fatalf("PutProfile = %v, want a ReentryError", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != file {
+		t.Errorf("config file changed:\n%s", b)
+	}
+	// With the password typed again, it is saved
+	p.Password, p.PasswordSet = "typed", false
+	if err := s.PutProfile("a", p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPutProfileRefusesAReachableListener(t *testing.T) {
+	s, _ := newStore(t, "[[profile]]\nname = \"a\"\nserver = \"vpn.example.com:443\"\nhub = \"VPN\"\nuser = \"u\"\n")
+	p := s.Profiles()[0]
+	p.Forwards = []config.Forward{{Listen: "0.0.0.0:13389", Target: "10.0.0.5:3389"}}
+	if err := s.PutProfile("a", p); err == nil {
+		t.Error("a port forward open to the network was saved")
+	}
+}
+
+func TestTrustCertPinsOnlyTheCertificateTheServerPresented(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	fp := hex.EncodeToString(sum[:])
+	s, path := newStore(t, "[[profile]]\nname = \"a\"\nserver = \""+srv.Listener.Addr().String()+"\"\nhub = \"VPN\"\nuser = \"u\"\npassword = \"secret\"\nmode = \"socks\"\ninsecure_skip_verify = false\n\n[profile.socks]\nlisten = \"127.0.0.1:0\"\n")
+
+	if err := s.TrustCert("a", fp, "secret"); err == nil {
+		t.Fatal("trusted a certificate before the server presented it")
+	}
+	if err := s.m.Connect("a"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st := s.m.Status()[0]; st.Cert != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no certificate problem reported: %+v", s.m.Status())
+		}
+	}
+	if err := s.TrustCert("a", strings.Repeat("00", 32), "secret"); err == nil {
+		t.Error("trusted a fingerprint the server did not present")
+	}
+	// The daemon sets the routes and DNS of every profile: a program that can reach the socket can
+	// make a profile's server name lead to its own host, so seeing a certificate proves nothing.
+	// Trusting one for a profile with a saved password takes that password.
+	err := s.TrustCert("a", fp, "")
+	var re *config.ReentryError
+	if !errors.As(err, &re) {
+		t.Fatalf("TrustCert without the password = %v, want a ReentryError", err)
+	}
+	if err := s.TrustCert("a", strings.ToUpper(fp), "typed"); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.Profiles[0]; p.CertSHA256 != fp || p.Password != "typed" || p.Insecure {
+		t.Errorf("after TrustCert: %+v", p)
+	}
+}
+
+// Without a saved password there is nothing to protect: trusting needs none.
+func TestTrustCertAnonymousProfile(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	fp := hex.EncodeToString(sum[:])
+	s, path := newStore(t, "[[profile]]\nname = \"a\"\nserver = \""+srv.Listener.Addr().String()+"\"\nhub = \"VPN\"\nuser = \"u\"\nmode = \"socks\"\n\n[profile.socks]\nlisten = \"127.0.0.1:0\"\n")
+	if err := s.m.Connect("a"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); s.m.Status()[0].Cert == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no certificate problem reported")
+		}
+	}
+	if err := s.TrustCert("a", fp, ""); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := config.Load(path); c.Profiles[0].CertSHA256 != fp || c.Profiles[0].Password != "" {
+		t.Errorf("after TrustCert: %+v", c.Profiles[0])
+	}
+}
+
+// A SOCKS5 server open to the network needs a password: claiming a saved one that does not exist
+// (password_set without a saved password) must not pass the check.
+func TestPutProfileChecksTheRealSocksPassword(t *testing.T) {
+	s, _ := newStore(t, "[[profile]]\nname = \"a\"\nserver = \"vpn.example.com:443\"\nhub = \"VPN\"\nuser = \"u\"\nmode = \"socks\"\n")
+	p := s.Profiles()[0]
+	p.Socks = config.Socks{Listen: "0.0.0.0:1080", AllowRemote: true, Username: "me", PasswordSet: true}
+	if err := s.PutProfile("a", p); err == nil {
+		t.Error("an open SOCKS5 server without a password was saved")
+	}
+	p.Socks.Password, p.Socks.PasswordSet = "pw", false
+	if err := s.PutProfile("a", p); err != nil {
+		t.Errorf("with a password: %v", err)
 	}
 }

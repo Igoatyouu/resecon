@@ -53,6 +53,9 @@ type Profile struct {
 	Insecure   bool   `toml:"insecure_skip_verify,omitempty" json:"insecure_skip_verify,omitempty"`
 
 	Proxy string `toml:"proxy,omitempty" json:"proxy,omitempty"` // http://[user:pass@]host:port
+	// ProxyPasswordSet is for the API only, like PasswordSet: GET removes the password from Proxy and
+	// sets it; PUT with a Proxy without password and ProxyPasswordSet keeps the saved one.
+	ProxyPasswordSet bool `toml:"-" json:"proxy_password_set,omitempty"`
 
 	Static   Static    `toml:"static,omitempty" json:"static,omitempty"` // DHCP を使わずに固定アドレスを使う
 	Socks    Socks     `toml:"socks,omitempty" json:"socks,omitempty"`
@@ -75,6 +78,9 @@ type Socks struct {
 	Username    string `toml:"username,omitempty" json:"username,omitempty"`
 	Password    string `toml:"password,omitempty" json:"password,omitempty"`
 	PasswordSet bool   `toml:"-" json:"password_set,omitempty"` // Profile.PasswordSet と同じ扱い
+	// AllowRemote lets Listen be an address other computers can reach (a user name and password
+	// are then required). Without it, only loopback addresses are accepted.
+	AllowRemote bool `toml:"allow_remote,omitempty" json:"allow_remote,omitempty"`
 }
 
 type NIC struct {
@@ -82,11 +88,17 @@ type NIC struct {
 	Routes         []string `toml:"routes,omitempty" json:"routes,omitempty"`
 	DNS            bool     `toml:"dns,omitempty" json:"dns,omitempty"`                 // VPN 側 DNS を OS に設定する
 	DNSDomains     []string `toml:"dns_domains,omitempty" json:"dns_domains,omitempty"` // VPN 側 DNS で解決するドメイン (省略時は DHCP のドメイン名)
+	// AcceptPublicRoutes applies routes to public addresses pushed by the hub (DHCP options 121
+	// and 249). By default only routes to private networks are applied.
+	AcceptPublicRoutes bool `toml:"accept_public_routes,omitempty" json:"accept_public_routes,omitempty"`
 }
 
 type Forward struct {
 	Listen string `toml:"listen,omitempty" json:"listen,omitempty"`
 	Target string `toml:"target,omitempty" json:"target,omitempty"`
+	// AllowRemote lets Listen be an address other computers can reach. A port forward has no
+	// password: anyone who reaches it reaches Target through the VPN.
+	AllowRemote bool `toml:"allow_remote,omitempty" json:"allow_remote,omitempty"`
 }
 
 func (s Static) validate() error {
@@ -134,19 +146,237 @@ func (p Profile) Redacted() Profile {
 	if p.Socks.Password != "" {
 		p.Socks.Password, p.Socks.PasswordSet = "", true
 	}
+	if proxyPassword(p.Proxy) != "" {
+		p.Proxy, p.ProxyPasswordSet = withProxyPassword(p.Proxy, ""), true
+	}
 	p.Forwards = append([]Forward(nil), p.Forwards...)
 	return p
 }
 
+// ReentryError means a saved password cannot follow the change: it must be typed again.
+type ReentryError struct {
+	Proxy bool // the proxy password (else the VPN password)
+	Cert  bool // to trust a new server certificate
+}
+
+func (e *ReentryError) Error() string {
+	switch {
+	case e.Proxy:
+		return i18n.T("cfg.proxyPasswordRequired")
+	case e.Cert:
+		return i18n.T("cfg.passwordForCert")
+	}
+	return i18n.T("cfg.passwordRequired")
+}
+
 // KeepPasswords は API から受け取った p で、伏せたまま (PasswordSet) のパスワードを old から引き継ぐ。
-func (p *Profile) KeepPasswords(old *Profile) {
-	if p.Password == "" && p.PasswordSet && old != nil {
+// A saved password only follows changes that cannot send it somewhere else: see
+// PasswordMustBeReentered and ProxyPasswordMustBeReentered. Otherwise it returns a *ReentryError.
+func (p *Profile) KeepPasswords(old *Profile) error {
+	if p.Password == "" && p.PasswordSet && old != nil && old.Password != "" {
+		if p.PasswordMustBeReentered(*old) {
+			return &ReentryError{}
+		}
 		p.Password = old.Password
 	}
 	if p.Socks.Password == "" && p.Socks.PasswordSet && old != nil {
 		p.Socks.Password = old.Socks.Password
 	}
-	p.PasswordSet, p.Socks.PasswordSet = false, false
+	if p.ProxyPasswordSet && old != nil && proxyPassword(p.Proxy) == "" {
+		if pw := proxyPassword(old.Proxy); pw != "" {
+			if p.ProxyPasswordMustBeReentered(*old) {
+				return &ReentryError{Proxy: true}
+			}
+			p.Proxy = withProxyPassword(p.Proxy, pw)
+		}
+	}
+	p.PasswordSet, p.Socks.PasswordSet, p.ProxyPasswordSet = false, false, false
+	return nil
+}
+
+// PasswordMustBeReentered reports whether the VPN password saved for old must not be used by p:
+// p sends it to another server, hub, user or proxy, with another authentication method, or with a
+// certificate check that old would not accept. Anyone allowed to edit profiles could otherwise send
+// a password they do not know wherever they like. The proxy's own user does not matter here: the
+// VPN password goes through TLS, only where the proxy is does.
+func (p Profile) PasswordMustBeReentered(old Profile) bool {
+	return serverKey(p.Server) != serverKey(old.Server) ||
+		p.Hub != old.Hub || p.User != old.User || p.Auth != old.Auth ||
+		proxyHost(p.Proxy) != proxyHost(old.Proxy) ||
+		certCheckWeakened(old, p)
+}
+
+// ProxyPasswordMustBeReentered reports whether the proxy password saved for old must not be sent to
+// the proxy of p (another host, port or user).
+func (p Profile) ProxyPasswordMustBeReentered(old Profile) bool {
+	return proxyEndpoint(p.Proxy) != proxyEndpoint(old.Proxy)
+}
+
+// certCheckWeakened reports whether p checks the server certificate differently from old, in a
+// way old would not accept. Going from no check to any check is fine; any other change is not.
+func certCheckWeakened(old, p Profile) bool {
+	oc, nc := old.CertCheck(), p.CertCheck()
+	switch {
+	case oc == CertCheckOff:
+		return false
+	case oc != nc:
+		return true
+	}
+	return nc == CertCheckPinned && normalizePin(p.CertSHA256) != normalizePin(old.CertSHA256)
+}
+
+// Certificate checks (Profile.CertCheck).
+const (
+	CertCheckSystem = "system" // the system's trust store
+	CertCheckPinned = "pinned" // the SHA-256 in cert_sha256
+	CertCheckOff    = "off"    // none (insecure_skip_verify)
+)
+
+// CertCheck says how the server certificate is checked. A pin applies even with insecure_skip_verify.
+func (p Profile) CertCheck() string {
+	switch {
+	case normalizePin(p.CertSHA256) != "":
+		return CertCheckPinned
+	case p.Insecure:
+		return CertCheckOff
+	}
+	return CertCheckSystem
+}
+
+func normalizePin(s string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), ":", ""))
+}
+
+// serverKey is host:port with the default port, for comparisons.
+func serverKey(s string) string {
+	if _, _, err := net.SplitHostPort(s); err != nil {
+		s = net.JoinHostPort(s, "443")
+	}
+	return asciiLower(s)
+}
+
+// asciiLower lowers A-Z only. strings.ToLower would also fold 'İ' (U+0130) to 'i' and the Kelvin
+// sign to 'k', making another name look like this one.
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// proxyEndpoint is the proxy URL without its password: where the credentials would be sent.
+func proxyEndpoint(raw string) string {
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil {
+		return raw
+	}
+	if u.User != nil {
+		u.User = url.User(u.User.Username())
+	}
+	u.Host = asciiLower(u.Host)
+	return u.String()
+}
+
+// proxyHost is where the proxy is: its URL without user name or password.
+func proxyHost(raw string) string {
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil {
+		return raw
+	}
+	u.User = nil
+	u.Host = asciiLower(u.Host)
+	return u.String()
+}
+
+func proxyPassword(raw string) string {
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil || u.User == nil {
+		return ""
+	}
+	pw, _ := u.User.Password()
+	return pw
+}
+
+// withProxyPassword returns the proxy URL raw with password pw ("" removes it).
+func withProxyPassword(raw, pw string) string {
+	u, err := url.Parse(raw)
+	if raw == "" || err != nil || u.User == nil {
+		return raw
+	}
+	if pw == "" {
+		u.User = url.User(u.User.Username())
+	} else {
+		u.User = url.UserPassword(u.User.Username(), pw)
+	}
+	return u.String()
+}
+
+// WithProxyPassword returns the proxy URL raw with the password pw. raw must name a user
+// (http://user@host:port).
+func WithProxyPassword(raw, pw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil || u.User.Username() == "" {
+		return "", i18n.Errorf("cfg.proxyNeedsUser")
+	}
+	return withProxyPassword(raw, pw), nil
+}
+
+// redactedURL is raw with any password hidden, for error messages.
+func redactedURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		if strings.Contains(raw, "@") {
+			return "(hidden)"
+		}
+		return raw
+	}
+	return u.Redacted()
+}
+
+// CheckListeners refuses SOCKS5 and port-forward listen addresses that other computers can reach,
+// unless the profile allows it with allow_remote; a reachable SOCKS5 server also needs a user name
+// and password. Otherwise anyone on the same network (a café's Wi-Fi, say) could use the VPN.
+// It is checked when a profile is saved through the daemon and before listening, not when the
+// config file is read, so that a file written by an older version still loads.
+func (p *Profile) CheckListeners() error {
+	if p.Mode == ModeSocks && p.Socks.Listen != "" && !isLoopback(p.Socks.Listen) {
+		if !p.Socks.AllowRemote {
+			return i18n.Errorf("cfg.remoteSocks", p.Socks.Listen)
+		}
+		if p.Socks.Username == "" || p.Socks.Password == "" {
+			return i18n.Errorf("cfg.remoteSocksNeedsAuth", p.Socks.Listen)
+		}
+	}
+	for _, f := range p.Forwards {
+		if !f.AllowRemote && !isLoopback(f.Listen) {
+			return i18n.Errorf("cfg.remoteForward", f.Listen)
+		}
+	}
+	return nil
+}
+
+// isLoopback reports whether the listen address hostport only accepts connections from this computer.
+func isLoopback(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(host)
+	return err == nil && a.IsLoopback()
 }
 
 // DefaultPath は既定の設定ファイルパス。
@@ -216,6 +446,11 @@ func (p *Profile) Normalize() error {
 	if _, _, err := net.SplitHostPort(p.Server); err != nil {
 		p.Server = net.JoinHostPort(p.Server, "443")
 	}
+	// Non-ASCII names could pass for another name in comparisons (see serverKey); IDNs are written
+	// in their xn-- form
+	if host, _, _ := net.SplitHostPort(p.Server); !isASCII(host) {
+		return i18n.Errorf("cfg.nonASCIIHost", host)
+	}
 	if p.Hub == "" {
 		return i18n.Errorf("cfg.hubRequired")
 	}
@@ -233,7 +468,10 @@ func (p *Profile) Normalize() error {
 	if p.Proxy != "" {
 		u, err := url.Parse(p.Proxy)
 		if err != nil || u.Scheme != "http" || u.Hostname() == "" || u.Port() == "" {
-			return i18n.Errorf("cfg.invalidProxy", p.Proxy)
+			return i18n.Errorf("cfg.invalidProxy", redactedURL(p.Proxy))
+		}
+		if !isASCII(u.Hostname()) {
+			return i18n.Errorf("cfg.nonASCIIHost", u.Hostname())
 		}
 	}
 	if p.Auth != "" && p.Auth != AuthRadius {

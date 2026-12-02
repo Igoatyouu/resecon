@@ -24,8 +24,14 @@ import (
 	"time"
 )
 
-// Repo is the GitHub repository releases come from.
-const Repo = "Igoatyouu/resecon"
+// Repo is the GitHub repository releases come from. A build can name another one, or turn updates
+// off with an empty value (a company that deploys resecon itself, for example):
+//
+//	go build -ldflags "-X github.com/Igoatyouu/resecon/internal/update.Repo=" ./cmd/resecon-gui
+var Repo = "Igoatyouu/resecon"
+
+// Enabled reports whether this build checks for updates.
+func Enabled() bool { return Repo != "" }
 
 // AppName is the macOS bundle inside the macOS release zip.
 const AppName = "resecon.app"
@@ -58,7 +64,12 @@ type Release struct {
 	PageURL string // release page on github.com
 	Notes   string // release notes (Markdown)
 	Asset   *Asset // archive for this platform, nil if the release has none
+	Sums    *Asset // SHA256SUMS, nil if the release has none
+	SumsSig *Asset // SHA256SUMS.sig, its signature (see SignedAsset), nil if not signed
 }
+
+// Signed reports whether the release has signed checksums (they are checked by SignedAsset).
+func (r *Release) Signed() bool { return r.Sums != nil && r.SumsSig != nil }
 
 // Asset is a release archive and the SHA-256 GitHub computed for it.
 type Asset struct {
@@ -99,6 +110,9 @@ var digestRe = regexp.MustCompile(`^sha256:([0-9a-f]{64})$`)
 
 // Latest asks GitHub for the latest release. userAgent is required by the GitHub API.
 func Latest(ctx context.Context, userAgent string) (*Release, error) {
+	if !Enabled() {
+		return nil, errors.New("update: this build does not check for updates")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiBase+"/repos/"+Repo+"/releases/latest", nil)
 	if err != nil {
 		return nil, err
@@ -136,6 +150,15 @@ func parseRelease(r *apiRelease, platform string) (*Release, error) {
 	want := "resecon-" + r.TagName + "-" + platform + ".zip"
 	prefix := "https://github.com/" + Repo + "/releases/download/" + r.TagName + "/"
 	for _, a := range r.Assets {
+		if (a.Name == sumsName || a.Name == sigName) && a.URL == prefix+a.Name && a.Size > 0 && a.Size <= maxSumsSize {
+			asset := &Asset{Name: a.Name, URL: a.URL, Size: a.Size}
+			if a.Name == sumsName {
+				rel.Sums = asset
+			} else {
+				rel.SumsSig = asset
+			}
+			continue
+		}
 		if a.Name != want || a.URL != prefix+want || a.Size <= 0 || a.Size > maxAssetSize {
 			continue
 		}

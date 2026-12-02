@@ -201,7 +201,7 @@ Changes between versions are listed in the [changelog](CHANGELOG.md). To report 
 
 - No certificate authentication yet
 - One TCP connection per session, no UDP acceleration
-- IPv4 only
+- IPv4 only. With `default_gateway`, IPv6 traffic outside your local networks is blocked so that it cannot go around the VPN
 - Tested against SoftEther VPN Server 4.42 and 5.01
 
 ## Credits and license

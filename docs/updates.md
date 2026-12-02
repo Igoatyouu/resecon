@@ -4,6 +4,8 @@
 - [Installed with Homebrew](#installed-with-homebrew)
 - [What an update checks before installing](#what-an-update-checks-before-installing)
 - [What it trusts](#what-it-trusts)
+- [Signed releases](#signed-releases)
+- [Builds without updates](#builds-without-updates)
 - [Privacy](#privacy)
 - [Updating by hand](#updating-by-hand)
 
@@ -28,8 +30,10 @@ Nothing is downloaded before you click **Install and Restart**. Installing:
 1. downloads the macOS zip of the release;
 2. runs the checks below;
 3. asks for your administrator password;
-4. replaces `resecon.app` (the old app is put back if the copy fails), then runs `resecon service install` with the config file the daemon already uses, so the daemon runs the new version. VPN connections drop for a moment; profiles are kept;
-5. starts the new version.
+4. as administrator, copies the zip to a folder only the administrator can write and runs the checks again on that copy, so that a program running under your account cannot swap the files after they were checked;
+5. replaces `resecon.app` with the checked copy (the old app is put back if the copy fails). In `/Applications`, the app then belongs to the administrator, so programs running under your account cannot change it;
+6. runs `resecon service install` from the checked copy with the config file the daemon already uses, so the daemon runs the new version. VPN connections drop for a moment; profiles are kept;
+7. starts the new version.
 
 **Check for Updates…** in the menu checks at once, even for a version you skipped. Untick **Check for Updates Automatically** to stop the automatic checks.
 
@@ -48,17 +52,50 @@ On Linux, the Homebrew formula is updated with `brew upgrade resecon`, followed 
 | Check | Protects against |
 |---|---|
 | The archive comes from `https://github.com/Igoatyouu/resecon/releases/download/` and has the expected name | Being pointed at a file elsewhere |
-| Its size and SHA-256 match what the GitHub API publishes for that release | A corrupted or altered download |
+| With a [signed release](#signed-releases): `SHA256SUMS` carries the resecon release key's signature and lists the archive | A release published by someone else, with the GitHub account or repository taken over |
+| Its size and SHA-256 match what the GitHub API publishes for that release (and the signed `SHA256SUMS`) | A corrupted or altered download |
 | Paths inside the zip stay inside the app; links are refused | A zip that writes outside its folder |
 | The new app has the bundle id `io.github.igoatyouu.resecon` and the announced version | Installing another app, or a different version |
 | `codesign --verify --deep --strict` passes | An app modified after it was built |
 | The `resecon` command inside reports the announced version | A mismatched build |
 
+The SHA-256, bundle id, version and code signature are checked a second time as administrator, on a copy only the administrator can write, just before installing.
+
 ## What it trusts
 
-The update trusts this GitHub repository and the GitHub account that publishes its releases. Releases are built by the repository's [release workflow](../.github/workflows/release.yml) from a tagged commit.
+The update trusts this GitHub repository and the GitHub account that publishes its releases. Releases are built by the repository's [release workflow](../.github/workflows/release.yml) from a tagged commit, with the latest patch release of Go and after a [govulncheck](https://go.dev/doc/security/vuln/) scan.
 
-resecon is signed ad hoc, not with an Apple Developer ID, so the signature proves the app was not modified after it was built, but not who built it. Someone who took over the GitHub account could publish a release that passes the checks above. The same is true of any download from the release page.
+resecon is signed ad hoc, not with an Apple Developer ID, so the code signature proves the app was not modified after it was built, but not who built it. Until releases are signed with a release key (below), someone who took over the GitHub account could publish a release that passes the checks above. The same is true of any download from the release page.
+
+## Signed releases
+
+A release can be signed with a key that never goes to GitHub: its `SHA256SUMS` file gets a signature, `SHA256SUMS.sig`. Apps built with that key's public half in [`internal/update/sign.go`](../internal/update/sign.go) install only signed releases, and do not offer a release before it is signed. The archive names in `SHA256SUMS` hold the version, so an older signed release cannot pass for a newer one.
+
+Setting it up, once:
+
+```sh
+go run ./packaging/release keygen
+```
+
+It asks for a passphrase, writes the encrypted key to `~/.config/resecon/release-signing.key` and prints the public key to add to `publicKeys`. Keep a backup of the key file offline, and create a second key kept offline too, whose public key goes in the list as well: it lets you replace the first one. The version that first carries the key is installed the usual way; from then on, updates must be signed.
+
+For each release, once the release workflow has published it:
+
+```sh
+packaging/release/sign-release.sh v0.5.4
+```
+
+It downloads the archives and `SHA256SUMS`, checks them, signs `SHA256SUMS` (it asks for the passphrase), checks the signature with the keys of the source tree and uploads `SHA256SUMS.sig`.
+
+## Builds without updates
+
+A build can name another repository, or check for no updates at all, for example when a company deploys resecon with its own tools:
+
+```sh
+go build -ldflags "-X github.com/Igoatyouu/resecon/internal/update.Repo=" -o resecon-gui ./cmd/resecon-gui
+```
+
+The update menu items are then hidden.
 
 ## Privacy
 

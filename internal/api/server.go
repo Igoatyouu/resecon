@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/engine"
@@ -22,6 +23,9 @@ type Store interface {
 	PutProfile(oldName string, p config.Profile) error // oldName が空なら追加
 	DeleteProfile(name string) error
 	MoveProfile(name string, index int) error // index: new position (0 = first)
+	// TrustCert pins the certificate the last connection attempt refused, if its SHA-256 is
+	// fingerprint. A profile with a saved password needs it (password).
+	TrustCert(name, fingerprint, password string) error
 }
 
 // Server は制御 API サーバ。
@@ -30,7 +34,10 @@ type Server struct {
 	Store    Store
 	Reload   func() error // 設定ファイルの再読み込み
 	Shutdown func()       // デーモンを止める (応答を返した後に呼ぶ)
-	srv      *http.Server
+
+	mu     sync.Mutex // guards srv and closed: Close may run while Serve starts
+	srv    *http.Server
+	closed bool
 }
 
 // Listen はソケットを作成する。group が空でなく root 実行なら、そのグループに操作を許可する。
@@ -83,15 +90,28 @@ func (s *Server) Serve(ln net.Listener) error {
 	mux.HandleFunc("PUT /v1/config/profiles/{name}", s.putProfile)
 	mux.HandleFunc("DELETE /v1/config/profiles/{name}", s.deleteProfile)
 	mux.HandleFunc("POST /v1/config/profiles/{name}/move", s.moveProfile)
-	s.srv = &http.Server{Handler: mux}
-	err := s.srv.Serve(ln)
+	mux.HandleFunc("POST /v1/config/profiles/{name}/trust", s.trustCert)
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		ln.Close()
+		return nil
+	}
+	srv := &http.Server{Handler: mux}
+	s.srv = srv
+	s.mu.Unlock()
+	err := srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
 }
 
+// Close stops the server, including one whose Serve has not started yet.
 func (s *Server) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
 	if s.srv == nil {
 		return nil
 	}
@@ -187,6 +207,29 @@ func (s *Server) moveProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.MoveProfile(r.PathValue("name"), req.Index); err != nil {
 		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct{}{})
+}
+
+// trustRequest is the body of POST /v1/config/profiles/{name}/trust.
+type trustRequest struct {
+	SHA256   string `json:"cert_sha256"`
+	Password string `json:"password,omitempty"` // required when the profile has a saved password
+}
+
+func (s *Server) trustCert(w http.ResponseWriter, r *http.Request) {
+	var req trustRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	if err := s.Store.TrustCert(r.PathValue("name"), req.SHA256, req.Password); err != nil {
+		if errors.Is(err, engine.ErrNoProfile) {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusConflict, errorBody{err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, struct{}{})

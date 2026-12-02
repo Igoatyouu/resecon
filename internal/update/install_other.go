@@ -10,7 +10,7 @@ const CanInstall = false
 
 var errNoInstall = errors.New("update: installing updates is only supported on macOS")
 
-func CurrentApp() string                          { return "" }
-func VerifyApp(app, version string) error         { return errNoInstall }
-func Install(newApp, target, prompt string) error { return errNoInstall }
-func Relaunch(app string) error                   { return errNoInstall }
+func CurrentApp() string                                         { return "" }
+func VerifyApp(app, version string) error                        { return errNoInstall }
+func Install(zipPath, sum, version, target, prompt string) error { return errNoInstall }
+func Relaunch(app string) error                                  { return errNoInstall }

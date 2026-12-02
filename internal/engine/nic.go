@@ -7,7 +7,10 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"time"
+
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/l2"
@@ -83,6 +86,16 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 	}
 
 	settings := nicSettings(p, lease, bypassAddrs(ctx, p, sess.RemoteAddr()))
+	for _, rt := range lease.Routes {
+		if !slices.Contains(settings.PushedRoutes, rt) {
+			r.logf("ignored route pushed by the hub: %v (too wide, public without nic.accept_public_routes, or through the VPN server)", rt)
+		}
+	}
+	for _, d := range lease.Domains() {
+		if !slices.Contains(pushedDomains(lease), d) {
+			r.logf("ignored DNS domain pushed by the hub: %q (not a host name, or a public suffix)", d)
+		}
+	}
 	undo, err := nic.Apply(dev, settings, r.logf)
 	if err != nil {
 		return err
@@ -186,6 +199,10 @@ pushed:
 		if r.Dst.Bits() < minPushedRouteBits {
 			continue
 		}
+		// 8.0.0.0/8 holds 8.8.8.8: a public route could take the DNS lookups of the whole system
+		if !p.NIC.AcceptPublicRoutes && !privateRoute(r.Dst) {
+			continue
+		}
 		for _, b := range bypass {
 			if r.Dst.Contains(b) {
 				continue pushed
@@ -212,16 +229,53 @@ pushed:
 // minPushedRouteBits is the shortest prefix accepted from DHCP options 121 / 249.
 const minPushedRouteBits = 8
 
+// privateNets are the networks a hub may push routes to without nic.accept_public_routes.
+var privateNets = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"), // shared address space (RFC 6598)
+}
+
+func privateRoute(dst netip.Prefix) bool {
+	for _, n := range privateNets {
+		if n.Contains(dst.Addr()) && dst.Bits() >= n.Bits() {
+			return true
+		}
+	}
+	return false
+}
+
 // pushedDomains returns the DNS domains from DHCP (options 15 / 119) that are plain DNS names.
 // They come from the hub and end up in a root scutil script, so a newline or space must never pass.
+// Public suffixes are refused too: the hub's DNS server would answer for every name under them
+// ("com", "co.uk", "github.io"), even when "Use the VPN's DNS" is off.
 func pushedDomains(l *l2.Lease) []string {
 	var out []string
 	for _, d := range l.Domains() {
-		if config.ValidDomain(d) {
+		if config.ValidDomain(d) && !isPublicSuffix(d) {
 			out = append(out, d)
 		}
 	}
 	return out
+}
+
+// isPublicSuffix reports whether d is a top-level domain of the public DNS or another suffix under
+// which anyone can register names (from the Public Suffix List). Names outside the public DNS
+// ("corp", "lan", "internal", "home.arpa") are not: hubs push them for split DNS, and they cannot
+// take public names.
+func isPublicSuffix(d string) bool {
+	d = strings.ToLower(strings.TrimSuffix(d, "."))
+	if d == "home.arpa" || strings.HasSuffix(d, ".home.arpa") {
+		return false // home networks only (RFC 8375)
+	}
+	if !strings.Contains(d, ".") {
+		// A name the list does not know comes from its "*" rule, which is not ICANN's
+		_, icann := publicsuffix.PublicSuffix(d)
+		return icann
+	}
+	ps, _ := publicsuffix.PublicSuffix(d)
+	return ps == d
 }
 
 func addrStrings(as []netip.Addr) []string {

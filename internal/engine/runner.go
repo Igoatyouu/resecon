@@ -41,7 +41,7 @@ type dialerBox struct{ d forward.Dialer }
 
 func newRunner(p config.Profile, m *Manager) *runner {
 	r := &runner{profile: p, m: m, mac: profileMAC(p.Name)}
-	r.status = Status{Name: p.Name, Mode: p.Mode, Server: p.Server, Hub: p.Hub, User: p.User, State: StateDisconnected, Since: time.Now(), AutoConnect: p.AutoConnect}
+	r.status = Status{Name: p.Name, Mode: p.Mode, Server: p.Server, Hub: p.Hub, User: p.User, State: StateDisconnected, Since: time.Now(), AutoConnect: p.AutoConnect, CertCheck: p.CertCheck(), PasswordSaved: p.Password != ""}
 	return r
 }
 
@@ -60,6 +60,10 @@ func (r *runner) getStatus() Status {
 	s := r.status
 	s.DNS = append([]string(nil), s.DNS...)
 	s.Forwards = append([]string(nil), s.Forwards...)
+	if s.Cert != nil {
+		c := *s.Cert
+		s.Cert = &c
+	}
 	if sess := r.sess.Load(); sess != nil && s.State == StateConnected {
 		s.BytesIn, s.BytesOut, s.PacketsIn, s.PacketsOut = sess.Stats()
 	}
@@ -81,6 +85,7 @@ func (r *runner) setState(st State, err error) {
 	r.update(func(s *Status) {
 		s.State = st
 		s.Error = ""
+		s.Cert = certProblem(err)
 		if err != nil {
 			s.Error = err.Error()
 		}
@@ -123,12 +128,7 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 	if err != nil {
 		r.logf("%v", err)
 		r.setState(StateFailed, err)
-		r.mu.Lock()
-		if r.done == done {
-			r.cancel()
-			r.cancel, r.done = nil, nil
-		}
-		r.mu.Unlock()
+		r.stopSelf(done)
 		return
 	}
 	defer func() {
@@ -145,6 +145,17 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 		err := r.session(ctx)
 		if ctx.Err() != nil {
 			break
+		}
+		if certProblem(err) != nil {
+			// Nothing was sent to the server. Retrying cannot help until someone checks the
+			// certificate (the app asks, 'resecon trust' pins it): stay stopped until then
+			r.logf("stopped: %v", err)
+			for _, ln := range lns {
+				ln.Close() // before stopSelf: a Connect right after must find the ports free
+			}
+			r.setState(StateFailed, err)
+			r.stopSelf(done)
+			return
 		}
 		r.logf("disconnected: %v", err)
 		var se *proto.ServerError
@@ -169,9 +180,37 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 	r.logf("stopped")
 }
 
+// stopSelf marks the runner as stopped from inside run (done is the run's channel), so that the
+// next Connect starts it again.
+func (r *runner) stopSelf(done chan struct{}) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done == done {
+		r.cancel()
+		r.cancel, r.done = nil, nil
+	}
+}
+
+// certProblem describes err if the server certificate was refused (nil otherwise).
+func certProblem(err error) *CertInfo {
+	var ue *transport.UntrustedCertError
+	var me *transport.CertMismatchError
+	switch {
+	case errors.As(err, &ue):
+		return &CertInfo{Problem: CertUntrusted, SHA256: ue.Fingerprint, Subject: ue.Subject, Issuer: ue.Issuer, NotAfter: ue.NotAfter}
+	case errors.As(err, &me):
+		return &CertInfo{Problem: CertChanged, SHA256: me.Fingerprint}
+	}
+	return nil
+}
+
 // listen はプロファイルのリスナ (SOCKS5 / ポートフォワード) を開く。
 func (r *runner) listen() ([]net.Listener, error) {
 	p := r.profile
+	// Also checked when a profile is saved; a config file edited by hand gets here
+	if err := p.CheckListeners(); err != nil {
+		return nil, err
+	}
 	var lns []net.Listener
 	fail := func(err error) ([]net.Listener, error) {
 		for _, ln := range lns {
@@ -207,13 +246,7 @@ func (r *runner) listen() ([]net.Listener, error) {
 // session は 1 回分の接続を行い、切断されるまでブロックする。
 func (r *runner) session(ctx context.Context) error {
 	p := r.profile
-	opts := transport.Options{
-		Server:             p.Server,
-		Proxy:              p.ProxyURL(),
-		InsecureSkipVerify: p.Insecure,
-		PinSHA256:          p.CertSHA256,
-	}
-	conn, err := transport.Dial(ctx, opts)
+	conn, err := transport.Dial(ctx, transportOptions(p))
 	if err != nil {
 		return err
 	}
@@ -244,6 +277,21 @@ func (r *runner) session(ctx context.Context) error {
 		return fmt.Errorf("mode %q is not supported on this platform", p.Mode)
 	}
 	return mode(ctx, r, sess)
+}
+
+// transportOptions is how to reach the server of p. With default_gateway, IPv6 is blocked outside
+// the local networks (see nic.Apply): the connection to the server must then use IPv4.
+func transportOptions(p config.Profile) transport.Options {
+	o := transport.Options{
+		Server:             p.Server,
+		Proxy:              p.ProxyURL(),
+		InsecureSkipVerify: p.Insecure,
+		PinSHA256:          p.CertSHA256,
+	}
+	if p.Mode == config.ModeNIC && p.NIC.DefaultGateway {
+		o.Network = "tcp4"
+	}
+	return o
 }
 
 // connected は接続完了をステータスに反映する。

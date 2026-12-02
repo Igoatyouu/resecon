@@ -1,0 +1,22 @@
+version: 2
+updates:
+  # Go modules (go.mod at the root)
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Minor and patch updates together in one pull request; major updates stay separate
+      gomod-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  # Actions used by the workflows (pinned by commit SHA, with the version in a comment)
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]

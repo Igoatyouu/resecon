@@ -47,9 +47,11 @@ The in-app update does this for you; it happens after updating by hand or with `
 
 ## tls handshake / certificate errors
 
-The server certificate is not trusted by your system, which is normal for a SoftEther server with a self-signed certificate. Pin it with `cert_sha256`: see [Server certificate](configuration.md#server-certificate).
+`the server certificate is not trusted` (in the app: **Unknown Server Certificate**) is normal at the first connection to a SoftEther server with a self-signed certificate. Nothing was sent to the server. Compare the fingerprint with the one the server's administrator gave you, then trust it: **Trust and Connect** in the app, or `resecon trust <profile>`, with the profile's password if one is saved. See [Server certificate](configuration.md#server-certificate).
 
-`server certificate fingerprint mismatch` means the server now presents another certificate than the one you pinned. Check with the server administrator before updating `cert_sha256`: it can also mean someone is intercepting the connection.
+`the server certificate changed` (in the app: **Server Certificate Changed**) means the server now presents another certificate than the one you pinned. Check with the server administrator before updating `cert_sha256`: it can also mean someone is intercepting the connection.
+
+`enter the password again` when saving a profile: you changed its server, hub, user, authentication, proxy or certificate check, and a saved password is not kept across such changes. Type it again.
 
 ## server error 9 (authentication failed)
 

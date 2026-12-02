@@ -30,8 +30,10 @@ type profileEditor struct {
 	saveBtn    *widget.Button
 	deleted    bool // 編集元の接続設定が削除された (保存すると同名の別設定を上書きしてしまうので保存不可)
 	saving     bool
+	loading    bool // the fields are being filled in (not edited by the user)
 
 	name, server, hub, user, password, cert, proxy *widget.Entry
+	proxyPassword                                  *widget.Entry
 	staticAddr, staticGW, staticDNS                *widget.Entry
 	socksListen, routes, dnsDomains, forwards      *widget.Entry
 	mode, addressing                               *widget.RadioGroup
@@ -64,9 +66,9 @@ func newProfileEditor(g *gui, orig *config.Profile) *profileEditor {
 	if orig != nil {
 		e.fill(*orig)
 	} else {
-		// SoftEther servers usually have a self-signed certificate, which the system does not
-		// trust: start new profiles with the check off. A pinned SHA-256 is still enforced.
-		e.fill(config.Profile{Hub: "VPN", Mode: config.ModeNIC, Insecure: true})
+		// New profiles check the server certificate. A self-signed one (usual with SoftEther) is
+		// shown at the first connection, and pinned once the user confirms its fingerprint
+		e.fill(config.Profile{Hub: "VPN", Mode: config.ModeNIC})
 	}
 	e.w.Resize(fyne.NewSize(620, 620))
 	return e
@@ -102,7 +104,13 @@ func (e *profileEditor) build() {
 		e.password.SetPlaceHolder(i18n.T("ph.password"))
 	}
 	e.cert = entry(i18n.T("ph.cert"))
-	e.proxy = entry("http://user:pass@proxy:8080")
+	e.proxy = entry("http://user@proxy:8080")
+	e.proxyPassword = widget.NewPasswordEntry()
+	if e.orig != nil && e.orig.ProxyPasswordSet {
+		e.proxyPassword.SetPlaceHolder(i18n.T("ph.passwordKeep"))
+	} else {
+		e.proxyPassword.SetPlaceHolder(i18n.T("ph.proxyPassword"))
+	}
 	e.mode = widget.NewRadioGroup([]string{config.ModeNIC, config.ModeSocks}, nil)
 	e.mode.Horizontal = true
 	e.addressing = widget.NewRadioGroup([]string{i18n.T("addr.dhcp"), i18n.T("addr.static")}, nil)
@@ -111,7 +119,7 @@ func (e *profileEditor) build() {
 	e.staticGW = entry("10.0.0.1")
 	e.staticDNS = entry(i18n.T("ph.staticDNS"))
 	e.autoConnect = widget.NewCheck(i18n.T("chk.autoConnect"), nil)
-	e.insecure = widget.NewCheck(i18n.T("chk.insecure"), nil)
+	e.insecure = widget.NewCheck(i18n.T("chk.insecure"), e.confirmInsecure)
 	e.radius = widget.NewCheck(i18n.T("chk.radius"), nil)
 	e.socksListen = entry("127.0.0.1:1080")
 	e.defaultGW = widget.NewCheck(i18n.T("chk.defaultGW"), nil)
@@ -144,6 +152,7 @@ func (e *profileEditor) build() {
 	row("field.cert", e.cert)
 	row("", e.insecure)
 	row("field.proxy", e.proxy)
+	row("field.proxyPassword", e.proxyPassword)
 	row("field.addressing", e.addressing)
 	e.staticRows = []formRow{
 		row("field.staticAddress", e.staticAddr),
@@ -182,7 +191,7 @@ func (e *profileEditor) build() {
 }
 
 func (e *profileEditor) entries() []*widget.Entry {
-	return []*widget.Entry{e.name, e.server, e.hub, e.user, e.password, e.cert, e.proxy,
+	return []*widget.Entry{e.name, e.server, e.hub, e.user, e.password, e.cert, e.proxy, e.proxyPassword,
 		e.staticAddr, e.staticGW, e.staticDNS, e.socksListen, e.routes, e.dnsDomains, e.forwards}
 }
 
@@ -203,6 +212,8 @@ func (e *profileEditor) rebuild() {
 	mode, static := e.mode.Selected, e.isStatic()
 
 	e.build()
+	e.loading = true
+	defer func() { e.loading = false }()
 	for i, w := range e.entries() {
 		w.SetText(texts[i])
 	}
@@ -316,6 +327,8 @@ func (e *profileEditor) markDeleted() {
 }
 
 func (e *profileEditor) fill(p config.Profile) {
+	e.loading = true
+	defer func() { e.loading = false }()
 	e.name.SetText(p.Name)
 	e.server.SetText(p.Server)
 	e.hub.SetText(p.Hub)
@@ -390,19 +403,71 @@ func (e *profileEditor) collect() (config.Profile, error) {
 	} else if !p.NIC.DNS {
 		p.NIC.DNSDomains = nil
 	}
+	var origProxyPW bool
 	if e.orig != nil {
 		// パスワードが空欄なら保存済みのものを使う。フォームに無い SOCKS5 認証も引き継ぐ
 		p.PasswordSet = e.orig.PasswordSet && p.Password == ""
 		p.Socks.Username, p.Socks.Password, p.Socks.PasswordSet = e.orig.Socks.Username, e.orig.Socks.Password, e.orig.Socks.PasswordSet
+		// Settings only the config file has
+		p.Socks.AllowRemote = e.orig.Socks.AllowRemote
+		if p.Mode == config.ModeNIC {
+			p.NIC.AcceptPublicRoutes = e.orig.NIC.AcceptPublicRoutes
+		}
+		origProxyPW = e.orig.ProxyPasswordSet
 	}
+	proxy, keep, err := proxyForSave(p.Proxy, e.proxyPassword.Text, origProxyPW)
+	if err != nil {
+		return p, err
+	}
+	p.Proxy, p.ProxyPasswordSet = proxy, keep
 	for _, line := range splitList(e.forwards.Text, "\n") {
 		l, t, ok := strings.Cut(line, "=")
 		if !ok {
 			return p, i18n.Errorf("ed.invalidForward", line)
 		}
-		p.Forwards = append(p.Forwards, config.Forward{Listen: strings.TrimSpace(l), Target: strings.TrimSpace(t)})
+		f := config.Forward{Listen: strings.TrimSpace(l), Target: strings.TrimSpace(t)}
+		if e.orig != nil {
+			for _, o := range e.orig.Forwards {
+				if o.Listen == f.Listen && o.Target == f.Target {
+					f.AllowRemote = o.AllowRemote // set in the config file
+				}
+			}
+		}
+		p.Forwards = append(p.Forwards, f)
 	}
 	return p, p.Normalize()
+}
+
+// pinned shows that the daemon pinned fp while this window was open (the user trusted the server's
+// certificate): saving keeps that pin, not the check the window was opened with.
+func (e *profileEditor) pinned(fp string) {
+	e.loading = true
+	defer func() { e.loading = false }()
+	e.cert.SetText(fp)
+	e.insecure.SetChecked(false)
+	if e.orig != nil {
+		o := *e.orig
+		o.CertSHA256, o.Insecure = fp, false
+		e.orig = &o
+	}
+}
+
+// confirmInsecure asks before the certificate check is turned off (the box is being ticked).
+func (e *profileEditor) confirmInsecure(on bool) {
+	if !on || e.loading {
+		return
+	}
+	d := dialog.NewConfirm(i18n.T("cert.insecureTitle"), i18n.T("cert.insecureText"), func(ok bool) {
+		if !ok {
+			e.loading = true
+			e.insecure.SetChecked(false)
+			e.loading = false
+		}
+	}, e.w)
+	d.SetConfirmText(i18n.T("cert.insecureConfirm"))
+	d.SetConfirmImportance(widget.DangerImportance)
+	d.SetDismissText(i18n.T("btn.cancel"))
+	d.Show()
 }
 
 // save は保存してウィンドウを閉じる。デーモンは接続中の設定の切断を待ってから応答するので、
@@ -412,6 +477,9 @@ func (e *profileEditor) save() {
 		return
 	}
 	p, err := e.collect()
+	if err == nil {
+		err = reentryNeeded(e.orig, p)
+	}
 	if err != nil {
 		dialog.ShowError(err, e.w)
 		return

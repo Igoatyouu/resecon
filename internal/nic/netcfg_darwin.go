@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -48,30 +49,10 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 	}
 	undos = append(undos, func() { run("ifconfig", name, "inet", ip, "-alias") })
 	u.setIPv4(s.Address, s.Gateway)
-
-	addRoute := func(dst netip.Prefix, gwArgs ...string) error {
-		kind := "-net"
-		if dst.Bits() == 32 {
-			kind = "-host"
-		}
-		target := dst.String()
-		if kind == "-host" {
-			target = dst.Addr().String()
-		}
-		err := run("route", append([]string{"-n", "add", kind, target}, gwArgs...)...)
-		if err != nil && strings.Contains(err.Error(), "File exists") {
-			// 前回の異常終了で残った経路など。張り替えて使う
-			err = run("route", append([]string{"-n", "change", kind, target}, gwArgs...)...)
-		}
-		if err != nil {
-			return err
-		}
-		undos = append(undos, func() { run("route", "-n", "delete", kind, target) })
-		return nil
-	}
+	rt := routes{logf: logf, undos: &undos, kept: new([]string)}
 
 	// utun は point-to-point なのでサブネット経路を明示する
-	if err := addRoute(s.Address.Masked(), "-interface", name); err != nil {
+	if _, err := rt.add(s.Address.Masked(), "-interface", name); err != nil {
 		return fail(err)
 	}
 
@@ -87,26 +68,24 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 			if gw == nil {
 				continue // 直結のサブネット上にある (より細かい経路があるので 0/1・128/1 に取られない)
 			}
-			if err := addRoute(netip.PrefixFrom(b, 32), gw...); err != nil {
+			if err := rt.bypass(b, gw...); err != nil {
 				return fail(err)
 			}
 		}
-		for _, p := range halfDefaults {
-			if err := addRoute(p, "-interface", name); err != nil {
-				return fail(err)
-			}
+		if err := rt.takeDefault(name); err != nil {
+			return fail(err)
 		}
 	}
 	for _, p := range s.Routes {
 		// 次ホップの決定は L2 エミュレーションが行う (サブネット外ならゲートウェイ)
-		if err := addRoute(p, "-interface", name); err != nil {
+		if _, err := rt.add(p, "-interface", name); err != nil {
 			return fail(err)
 		}
 	}
 	// DHCP の経路も utun に向け、経路ごとのゲートウェイは L2 エミュレーションに渡す
 	u.setRoutes(s.PushedRoutes)
 	for _, r := range s.PushedRoutes {
-		if err := addRoute(r.Dst, "-interface", name); err != nil {
+		if _, err := rt.add(r.Dst, "-interface", name); err != nil {
 			return fail(err)
 		}
 	}
@@ -120,6 +99,106 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 		}
 	}
 	return undo, nil
+}
+
+// routeCmd runs route(8) (replaced in tests).
+var routeCmd = func(args ...string) error { return run("route", args...) }
+
+// routes adds routes and registers the removal of those it added in undos.
+type routes struct {
+	logf  func(string, ...any)
+	undos *[]func()
+	kept  *[]string // entries of keptRoutesFile: routes that do not go away with the utun
+}
+
+// keep records a route that does not go away with the utun, for CleanupStale.
+func (rt routes) keep(entry string) {
+	if len(*rt.kept) == 0 {
+		// Removed last, once the routes are gone
+		*rt.undos = append([]func(){func() { os.Remove(keptRoutesFile) }}, *rt.undos...)
+	}
+	*rt.kept = append(*rt.kept, entry)
+	writeKeptRoutes(*rt.kept, rt.logf)
+}
+
+// bypass keeps the route to addr (the VPN server, or the proxy) on the normal connection, through
+// gwArgs, while 0/1 and 128/1 take the rest.
+func (rt routes) bypass(addr netip.Addr, gwArgs ...string) error {
+	added, err := rt.add(netip.PrefixFrom(addr, 32), gwArgs...)
+	if added {
+		rt.keep("host " + addr.String())
+	}
+	return err
+}
+
+// add adds an IPv4 route to dst and reports whether it did. A route to dst that already exists is
+// left as it is, and not removed on undo: it belongs to something else (another VPN, the LAN), whose
+// traffic would break if resecon changed it and then deleted it when disconnecting. Routes resecon
+// adds through the utun disappear with it, so an existing one is never resecon's own.
+func (rt routes) add(dst netip.Prefix, gwArgs ...string) (bool, error) {
+	kind, target := "-net", dst.String()
+	if dst.Bits() == 32 {
+		kind, target = "-host", dst.Addr().String()
+	}
+	err := routeCmd(append([]string{"-n", "add", kind, target}, gwArgs...)...)
+	if err != nil && strings.Contains(err.Error(), "File exists") {
+		rt.logf("route %s already exists; leaving it as is", dst)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	*rt.undos = append(*rt.undos, func() { routeCmd("-n", "delete", kind, target) })
+	return true, nil
+}
+
+// takeDefault sends all IPv4 traffic to the utun ifname with 0/1 and 128/1, which win over the
+// default route without replacing it, and refuses IPv6 traffic outside the local networks: resecon
+// only carries IPv4, so IPv6 would otherwise go around the tunnel.
+func (rt routes) takeDefault(ifname string) error {
+	for _, p := range halfDefaults {
+		added, err := rt.add(p, "-interface", ifname)
+		if err != nil {
+			return err
+		}
+		if !added {
+			return fmt.Errorf("default_gateway: a route to %s already exists, probably from another VPN that takes all traffic: disconnect it, or turn default_gateway off", p)
+		}
+	}
+	// -reject answers "unreachable", so programs fall back to IPv4 at once. Unlike the routes
+	// through the utun, these do not go away with it: they are recorded for CleanupStale
+	for _, p := range ipv6Halves {
+		err := routeCmd("-n", "add", "-inet6", "-net", p, "::1", "-reject")
+		switch {
+		case err != nil && strings.Contains(err.Error(), "File exists"):
+			rt.logf("IPv6 route %s already exists; leaving it as is", p)
+		case err != nil:
+			rt.logf("ipv6: %v (IPv6 traffic is not blocked)", err)
+		default:
+			*rt.undos = append(*rt.undos, func() { routeCmd("-n", "delete", "-inet6", "-net", p) })
+			rt.keep("inet6 " + p)
+		}
+	}
+	return nil
+}
+
+// cleanupKeptRoutes removes the routes a killed daemon left behind (see routes.keep).
+func cleanupKeptRoutes(logf func(string, ...any)) {
+	hosts, ipv6, ok := recordedKeptRoutes()
+	if !ok {
+		return
+	}
+	for _, h := range hosts {
+		if routeCmd("-n", "delete", "-host", h.String()) == nil {
+			logf("removed route %s left by a stopped daemon", h)
+		}
+	}
+	for _, p := range ipv6 {
+		if routeCmd("-n", "delete", "-inet6", "-net", p) == nil {
+			logf("removed the IPv6 block %s left by a stopped daemon", p)
+		}
+	}
+	os.Remove(keptRoutesFile)
 }
 
 // currentGateway は dst への現在の経路の次ホップを route add 用の引数で返す。
@@ -209,6 +288,7 @@ const (
 // CleanupStale は前回の異常終了で残った DNS 設定を消す。デーモン起動時に呼ぶ。
 // (default_gateway 時の DNS 設定が残ると、すべての名前解決が届かない VPN 側 DNS に向いたままになる)
 func CleanupStale(logf func(string, ...any)) {
+	cleanupKeptRoutes(logf)
 	cmd := exec.Command("scutil")
 	// secon (the project resecon was forked from) used the same keys with its own prefix
 	cmd.Stdin = strings.NewReader("list State:/Network/Service/(re)?secon-.*\n")

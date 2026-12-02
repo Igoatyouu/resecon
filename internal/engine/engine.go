@@ -47,6 +47,28 @@ type Status struct {
 	Socks       string    `json:"socks,omitempty"`
 	Forwards    []string  `json:"forwards,omitempty"`
 	AutoConnect bool      `json:"auto_connect"`
+	// CertCheck is how the server certificate is checked (config.CertCheckSystem, Pinned or Off).
+	CertCheck string `json:"cert_check,omitempty"`
+	// PasswordSaved: the profile has a saved password (trusting a new certificate then needs it).
+	PasswordSaved bool `json:"password_saved,omitempty"`
+	// Cert is set when the last attempt stopped on the server certificate. The profile then stays
+	// stopped (state failed) until it is connected again: retrying cannot help.
+	Cert *CertInfo `json:"cert,omitempty"`
+}
+
+// Certificate problems (CertInfo.Problem).
+const (
+	CertUntrusted = "untrusted" // not pinned, and the system does not trust it
+	CertChanged   = "changed"   // not the pinned certificate
+)
+
+// CertInfo describes a server certificate that was refused. Nothing was sent to that server.
+type CertInfo struct {
+	Problem  string    `json:"problem"`
+	SHA256   string    `json:"sha256"` // hex
+	Subject  string    `json:"subject,omitempty"`
+	Issuer   string    `json:"issuer,omitempty"`
+	NotAfter time.Time `json:"not_after,omitzero"`
 }
 
 // ErrNoProfile は存在しないプロファイル名。
@@ -131,6 +153,16 @@ func (m *Manager) Connect(name string) error {
 	}
 	r.start()
 	return nil
+}
+
+// PendingCert returns the certificate the last attempt of profile name refused (nil if none), with
+// the settings that attempt used.
+func (m *Manager) PendingCert(name string) (*CertInfo, config.Profile, error) {
+	r, err := m.get(name)
+	if err != nil {
+		return nil, config.Profile{}, err
+	}
+	return r.getStatus().Cert, r.profile, nil
 }
 
 // Disconnect はプロファイルを切断する。

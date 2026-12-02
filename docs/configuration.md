@@ -77,16 +77,16 @@ Each `[[profile]]` block is one VPN connection. Profiles are shown in the order 
 | Key | Default | Description |
 |---|---|---|
 | `name` | required | Unique name, used in the app and with `resecon connect <name>` |
-| `server` | required | `host:port` of the VPN server. The port defaults to `443` |
+| `server` | required | `host:port` of the VPN server. The port defaults to `443`. Host names are written in ASCII (an internationalized name in its `xn--` form) |
 | `hub` | required | Virtual hub name |
 | `user` | required | User name |
 | `password` | empty | Password. Empty means anonymous authentication |
 | `auth` | empty | `"radius"` for RADIUS or NT domain accounts. The password is then sent as is inside the TLS connection, which is what the SoftEther server needs for those accounts |
 | `mode` | `"socks"` | `"nic"` (virtual network interface, system daemon only) or `"socks"` (local SOCKS5 proxy) |
 | `auto_connect` | `false` | Connect when the daemon starts |
-| `cert_sha256` | empty | SHA-256 of the server certificate, to pin a self-signed certificate. See [Server certificate](#server-certificate) |
-| `insecure_skip_verify` | `false` | Do not verify the server certificate. For tests only |
-| `proxy` | empty | HTTP proxy to reach the server: `http://host:port` or `http://user:password@host:port` |
+| `cert_sha256` | empty | SHA-256 of the server certificate, to pin a self-signed certificate. Filled in when you trust the certificate at the first connection. See [Server certificate](#server-certificate) |
+| `insecure_skip_verify` | `false` | Do not verify the server certificate. Anyone on the network could then impersonate the server: for tests only |
+| `proxy` | empty | HTTP proxy to reach the server: `http://host:port` or `http://user:password@host:port`. See [HTTP proxy](#reaching-the-server-through-an-http-proxy) |
 | `[profile.static]` | | Fixed address instead of DHCP. See [Addresses](#addresses-dhcp-or-static) |
 | `[profile.nic]` | | Routes and DNS in `nic` mode. See [Routes](#routes-and-the-default-gateway) and [DNS](#dns) |
 | `[profile.socks]` | | Proxy settings in `socks` mode. See [SOCKS5 proxy](#socks5-proxy) |
@@ -128,11 +128,14 @@ default_gateway = false
 ```
 
 - The VPN subnet itself is always reachable.
-- **Routes pushed by the hub** (DHCP options 121 and 249) are applied automatically. For safety, routes wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot take all your traffic. Use `default_gateway` for that.
+- **Routes pushed by the hub** (DHCP options 121 and 249) are applied automatically if they lead to a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`). Routes wider than `/8` are always ignored, so a hub, or another client on it answering DHCP, cannot take all your traffic. Use `default_gateway` for that.
+- `accept_public_routes = true`: also apply pushed routes to public addresses. Only for a hub you trust: a route such as `8.0.0.0/8` holds `8.8.8.8` and would send your DNS lookups through the hub. Ignored routes are listed in the log.
 - `routes`: extra networks to send through the VPN. They go through the gateway (from DHCP or `static.gateway`).
 - `default_gateway = true`: send all traffic through the VPN. resecon keeps the route to the VPN server, and to the HTTP proxy if you use one, on your normal connection.
 
-Everything resecon adds is removed when the profile disconnects, and cleaned up at the next start if the daemon was killed.
+With `default_gateway`, resecon also blocks IPv6 traffic outside your local networks, and reaches the VPN server over IPv4 (so a server, or proxy, reachable only over IPv6 cannot be used with `default_gateway`). resecon carries only IPv4: without the block, programs would reach IPv6 sites outside the VPN. If another VPN already sends all traffic through itself, the connection fails with a message instead of taking its routes over: disconnect it first, or turn `default_gateway` off.
+
+Everything resecon adds is removed when the profile disconnects, and cleaned up at the next start if the daemon was killed. A route that already existed, from another VPN or your local network, is left as it is: resecon neither changes nor removes it.
 
 ## DNS
 
@@ -140,7 +143,7 @@ These settings apply to `nic` mode.
 
 | Setting | What resecon does |
 |---|---|
-| Nothing set, and the hub pushes DNS servers and domains | Names in those domains are resolved by the VPN DNS servers; everything else by your usual DNS |
+| Nothing set, and the hub pushes DNS servers and domains | Names in those domains are resolved by the VPN DNS servers; everything else by your usual DNS. A pushed domain that is a public suffix (`com`, `co.uk`, `github.io`) is ignored; names outside the public DNS, such as `corp`, `lan` or `home.arpa`, are used |
 | `dns = true` | Uses the VPN DNS servers for `dns_domains`, or for the domains the hub pushes if `dns_domains` is empty |
 | `dns = true` and `default_gateway = true` | Uses the VPN DNS servers for every name |
 
@@ -152,6 +155,8 @@ dns_domains = ["corp.example", "lab.corp.example"]
 
 Domains must be plain host names. resecon configures DNS through `scutil` on macOS and `resolvectl` (systemd-resolved) on Linux.
 
+A domain pushed by the hub sends every lookup under it to the hub's DNS servers, even when `dns` is off: so a pushed domain is used only if it is a plain host name and not a public suffix, under which anyone can register names. Names outside the public DNS (`corp`, `lan`, `internal`, `home.arpa`) are fine. Ignored domains are listed in the log.
+
 ## SOCKS5 proxy
 
 These settings apply to `socks` mode.
@@ -161,11 +166,12 @@ These settings apply to `socks` mode.
 listen = "127.0.0.1:1080"   # default
 username = "me"             # optional: require this user name and password
 password = "proxy-secret"
+allow_remote = false        # true: listen on an address other computers can reach
 ```
 
 Names are resolved on the VPN side, so `socks5h://` works: for example `curl -x socks5h://127.0.0.1:1080 http://intranet.corp.example/`.
 
-Keep `listen` on `127.0.0.1` unless you set a user name and password: on another address, anyone on your network could use the proxy to reach the VPN.
+`listen` must be on this computer (`127.0.0.1`, `::1` or `localhost`). Otherwise anyone on your network could use the proxy to reach the VPN, so another address needs `allow_remote = true` together with a user name and password. A profile that does not follow this fails to connect with a message.
 
 ## Port forwarding
 
@@ -183,15 +189,21 @@ target = "build.corp.example:22"
 
 Then connect your RDP client to `127.0.0.1:13389`.
 
+`listen` must be on this computer (`127.0.0.1`, `::1` or `localhost`). A forward has no password: anyone who reaches it reaches the target through the VPN. To listen on another address anyway, set `allow_remote = true` in that `[[profile.forward]]`.
+
 ## Server certificate
 
-resecon checks the server certificate in this order:
+resecon checks the server certificate before it sends anything, your credentials included:
 
-1. If `cert_sha256` is set, the certificate must have exactly that fingerprint.
-2. Otherwise it must be trusted by the system (a certificate from a public authority, for example).
-3. `insecure_skip_verify = true` turns the check off. Anyone between you and the server could then read your traffic and, with `auth = "radius"`, your password. Use it for tests only.
+1. If `cert_sha256` is set, the certificate must have exactly that fingerprint. If it does not, the connection stops: someone may be impersonating the server. Ask its administrator. If the certificate really changed, put the new fingerprint in `cert_sha256` (the saved password is then asked for again).
+2. Otherwise the certificate must be trusted by the system: one from a public authority, or from your company's authority if your Mac trusts it.
+3. Otherwise (a self-signed certificate, usual with SoftEther) the connection stops and shows the certificate's SHA-256 fingerprint. Compare it with the one the server's administrator gave you, then trust it: **Trust and Connect** in the app, or `resecon trust <profile>` on the command line. If the profile has a saved password, type it: a saved password is never sent to a certificate it was not saved with. resecon writes the fingerprint into `cert_sha256` and connects.
 
-SoftEther servers usually have a self-signed certificate, so pin it. To get the fingerprint:
+With a fingerprint you were given beforehand, `resecon trust <profile> <sha256>` checks that the server presented that one before trusting it.
+
+`insecure_skip_verify = true` turns the check off. Anyone between you and the server could then pretend to be it: read your traffic, connect to the VPN as you, and with `auth = "radius"` read your password. Use it for tests only. The app asks before turning the check off, and offers to turn it back on for profiles that have it off.
+
+To get the fingerprint ahead of time (to give it to your users, or to put it in profiles you distribute):
 
 ```sh
 resecon debug dump -server vpn.example.com:443 -insecure -duration 1s
@@ -207,6 +219,10 @@ proxy = "http://user:password@proxy.example.com:8080"
 ```
 
 resecon sends a `CONNECT` request to the proxy. The port is required. The proxy credentials are sent only when both the user name and password are set.
+
+The daemon never sends the proxy password back, to the app or to `resecon` commands: the app has a separate **Proxy password** field (leave it empty to keep the saved one). Changing the proxy's host or port asks for the proxy password and the VPN password again; changing its user asks for the proxy password.
+
+The proxy credentials travel in clear to the proxy (Basic authentication), as with any HTTP proxy: whoever controls the network path to the proxy can read them. That includes any program allowed to use the daemon, which can add a profile that routes the proxy's address through a VPN of its own. Prefer a proxy without authentication, or one on a network you trust.
 
 ## Control socket
 

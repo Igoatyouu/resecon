@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"os/exec"
 
 	"github.com/vishvananda/netlink"
@@ -53,17 +54,28 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 	}
 	undos = append(undos, func() { netlink.AddrDel(link, addr) })
 
+	// Routes that do not go away with the TAP (bypass host routes, IPv6 block) are recorded, so that
+	// CleanupStale removes them if this daemon is killed
+	var kept []string
+	keep := func(entry string) {
+		if len(kept) == 0 {
+			undos = append([]func(){func() { os.Remove(keptRoutesFile) }}, undos...) // removed last
+		}
+		kept = append(kept, entry)
+		writeKeptRoutes(kept, logf)
+	}
+
 	// 既存の経路は上書きしない (切断時に消すと元の経路が失われるため)。同じ宛先が既にあればそのまま使う
-	addRoute := func(r *netlink.Route) error {
+	addRoute := func(r *netlink.Route) (bool, error) {
 		if err := netlink.RouteAdd(r); err != nil {
 			if errors.Is(err, unix.EEXIST) {
 				logf("route %s already exists; leaving it as is", r.Dst)
-				return nil
+				return false, nil
 			}
-			return fmt.Errorf("add route %s: %w", r.Dst, err)
+			return false, fmt.Errorf("add route %s: %w", r.Dst, err)
 		}
 		undos = append(undos, func() { netlink.RouteDel(r) })
-		return nil
+		return true, nil
 	}
 
 	if s.DefaultGateway {
@@ -81,22 +93,31 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 				continue // 直結のサブネット上にある (より細かい経路があるので 0/1・128/1 に取られない)
 			}
 			bypass := &netlink.Route{Dst: ipNet(netip.PrefixFrom(b, 32)), Gw: orig.Gw, LinkIndex: orig.LinkIndex}
-			if err := addRoute(bypass); err != nil {
+			added, err := addRoute(bypass)
+			if err != nil {
 				return fail(err)
+			}
+			if added {
+				keep("host " + b.String())
 			}
 		}
 		for _, p := range halfDefaults {
-			if err := addRoute(&netlink.Route{Dst: ipNet(p), Gw: s.Gateway.AsSlice(), LinkIndex: link.Attrs().Index}); err != nil {
+			added, err := addRoute(&netlink.Route{Dst: ipNet(p), Gw: s.Gateway.AsSlice(), LinkIndex: link.Attrs().Index})
+			if err != nil {
 				return fail(err)
 			}
+			if !added {
+				return fail(fmt.Errorf("default_gateway: a route to %s already exists, probably from another VPN that takes all traffic: disconnect it, or turn default_gateway off", p))
+			}
 		}
+		blockIPv6(&undos, logf, keep)
 	}
 	for _, p := range s.Routes {
 		r := &netlink.Route{Dst: ipNet(p), LinkIndex: link.Attrs().Index}
 		if s.Gateway.IsValid() && viaGateway(s.Address, p) {
 			r.Gw = s.Gateway.AsSlice()
 		}
-		if err := addRoute(r); err != nil {
+		if _, err := addRoute(r); err != nil {
 			return fail(err)
 		}
 	}
@@ -105,7 +126,7 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 		if !pr.Gateway.IsUnspecified() && viaGateway(s.Address, pr.Dst) {
 			r.Gw = pr.Gateway.AsSlice()
 		}
-		if err := addRoute(r); err != nil {
+		if _, err := addRoute(r); err != nil {
 			return fail(err)
 		}
 	}
@@ -118,6 +139,29 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 		}
 	}
 	return undo, nil
+}
+
+// blockIPv6 refuses IPv6 traffic outside the local networks while the VPN is the default gateway:
+// resecon only carries IPv4, so IPv6 would otherwise go around the tunnel. ::/1 and 8000::/1 win
+// over the IPv6 default route; the local networks have more specific routes and keep working.
+// "Unreachable" makes programs fall back to IPv4 at once.
+func blockIPv6(undos *[]func(), logf func(string, ...any), keep func(string)) {
+	for _, p := range ipv6Halves {
+		r := unreachable(p)
+		switch err := netlink.RouteAdd(r); {
+		case errors.Is(err, unix.EEXIST):
+			logf("IPv6 route %s already exists; leaving it as is", p)
+		case err != nil:
+			logf("ipv6: add %s: %v (IPv6 traffic is not blocked)", p, err)
+		default:
+			*undos = append(*undos, func() { netlink.RouteDel(r) })
+			keep("inet6 " + p) // it does not go away with the TAP
+		}
+	}
+}
+
+func unreachable(prefix string) *netlink.Route {
+	return &netlink.Route{Dst: ipNet(netip.MustParsePrefix(prefix)), Type: unix.RTN_UNREACHABLE}
 }
 
 // setDNS は systemd-resolved にインターフェース単位の DNS を設定する。
@@ -148,5 +192,22 @@ func setDNS(ifname string, servers []netip.Addr, domains []string, defaultRoute 
 	return nil
 }
 
-// CleanupStale は前回の異常終了で残った設定を消す (Linux は TAP と共に消えるので何もしない)。
-func CleanupStale(logf func(string, ...any)) {}
+// CleanupStale は前回の異常終了で残った設定を消す。Routes through the TAP and its DNS go away with
+// it; the bypass host routes and the IPv6 block of default_gateway do not (see Apply).
+func CleanupStale(logf func(string, ...any)) {
+	hosts, ipv6, ok := recordedKeptRoutes()
+	if !ok {
+		return
+	}
+	for _, h := range hosts {
+		if netlink.RouteDel(&netlink.Route{Dst: ipNet(netip.PrefixFrom(h, 32))}) == nil {
+			logf("removed route %s left by a stopped daemon", h)
+		}
+	}
+	for _, p := range ipv6 {
+		if netlink.RouteDel(unreachable(p)) == nil {
+			logf("removed the IPv6 block %s left by a stopped daemon", p)
+		}
+	}
+	os.Remove(keptRoutesFile)
+}

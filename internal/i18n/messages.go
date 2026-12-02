@@ -13,6 +13,7 @@ var messages = map[string]string{
 	"cfg.unknownAuth":            "unknown auth %q (empty or radius)",
 	"cfg.unknownMode":            "unknown mode %q (nic or socks)",
 	"cfg.invalidProxy":           "invalid HTTP proxy %q (http://host:port)",
+	"cfg.nonASCIIHost":           "write the host name %q in ASCII (an internationalized name in its xn-- form)",
 	"cfg.invalidRoute":           "invalid route %q (IPv4, e.g. 10.0.0.0/8)",
 	"cfg.invalidForwardListen":   "invalid port forward listen address %q (e.g. 127.0.0.1:13389)",
 	"cfg.invalidForwardTarget":   "invalid port forward target %q (e.g. 10.0.0.5:3389)",
@@ -25,6 +26,16 @@ var messages = map[string]string{
 	"cfg.invalidDNSDomain":       "invalid DNS domain %q (e.g. corp.example)",
 	"cfg.socksPasswordNeedsUser": "set a SOCKS5 user name together with the password",
 	"cfg.fileError":              "the config file has errors (%s); fix it and run 'resecon reload'",
+	"cfg.passwordRequired":       "enter the password again: a saved password is not kept when the server, hub, user, authentication, proxy or certificate check changes",
+	"cfg.proxyPasswordRequired":  "enter the proxy password again: a saved proxy password is not kept when the proxy changes",
+	"cfg.passwordForCert":        "enter the password to trust this certificate: a saved password is not sent to a certificate it was not saved with",
+	"cfg.proxyNeedsUser":         "put the proxy user name in the proxy URL (http://user@proxy:8080) to use a proxy password",
+	"cfg.remoteSocks":            "SOCKS5 listen address %s can be reached from other computers: listen on 127.0.0.1, or set socks.allow_remote = true with a user name and password",
+	"cfg.remoteSocksNeedsAuth":   "SOCKS5 listen address %s can be reached from other computers: set a SOCKS5 user name and password",
+	"cfg.remoteForward":          "port forward %s can be reached from other computers: listen on 127.0.0.1, or set allow_remote = true on this forward",
+	// API
+	"api.certNotPresented": "this is not the certificate the server of %s presented: connect again, then trust the certificate it shows",
+	"api.profileChanged":   "profile %s changed after the connection attempt: connect again",
 	// CLI
 	"cli.usage": `usage: resecon <command> [args]
 
@@ -32,6 +43,8 @@ commands:
   status [profile]       list profiles, or show details of one
   connect <profile>      connect (waits until connected)
   disconnect <profile>   disconnect
+  trust <profile> [sha256]
+                         trust the server certificate the last connection refused, and connect
   reload                 make the daemon re-read the config file
   service install|uninstall [--user]
                          register / remove the daemon (launchd / systemd)
@@ -46,6 +59,14 @@ commands:
 	"cli.connectFailed":  "%s: %s (the daemon keeps retrying; run 'resecon disconnect %s' to stop)",
 	"cli.connectStopped": "%s: %s",
 	"cli.streamClosed":   "the daemon closed the connection",
+	"cli.certUntrusted":  "%s: the server certificate is not trusted (SHA-256 %s); nothing was sent to the server. Check the fingerprint with the server's administrator, then run 'resecon trust %s'",
+	"cli.certChanged":    "%s: the server certificate is not the pinned one (it presented SHA-256 %s); nothing was sent to the server. Someone may be impersonating it: ask its administrator. If the certificate really changed, put the new SHA-256 in cert_sha256 and enter the password again",
+	"cli.noPendingCert":  "%s: no refused certificate to trust; run 'resecon connect %s' first",
+	"cli.certOther":      "%s: the server presented another certificate (SHA-256 %s): not trusted",
+	"cli.certDetails":    "The server of %s presented a certificate this computer does not trust.\nNothing was sent to it yet.\n\n  SHA-256  %s\n  Subject  %s\n  Issuer   %s\n  Expires  %s\n\nCompare the SHA-256 with the one given by the server's administrator.\nTrust this certificate and connect? [y/N] ",
+	"cli.notTrusted":     "not trusted",
+	"cli.trusted":        "%s: certificate pinned",
+	"cli.passwordPrompt": "Password of %s (a saved password is not sent to a new certificate): ",
 	"cli.migratedConfig": "copied the secon profiles from %s to %s",
 	"cli.createdConfig":  "created %s (edit it, then run 'resecon reload')",
 	"cli.installed":      "installed %s",
@@ -99,6 +120,11 @@ commands:
 	"detail.elapsed":       "Elapsed",
 	"detail.traffic":       "%s (%d packets)",
 	"detail.selectProfile": "Select a profile",
+	"detail.certCheck":     "Certificate",
+	"detail.refusedCert":   "Refused certificate",
+	"certCheck.system":     "Checked by the system",
+	"certCheck.pinned":     "Pinned",
+	"certCheck.off":        "Not checked ⚠",
 	// 接続マネージャ
 	"mgr.title":         "resecon Connection Manager",
 	"mgr.infoTitle":     "Connection info: %s",
@@ -126,6 +152,7 @@ commands:
 	"btn.moveDown":   "Move Down",
 	"btn.save":       "Save",
 	"btn.cancel":     "Cancel",
+	"btn.ok":         "OK",
 	// プロパティ
 	"ed.newTitle":         "New Profile",
 	"ed.propsTitle":       "Profile Properties - %s",
@@ -142,6 +169,7 @@ commands:
 	"field.mode":          "Mode",
 	"field.cert":          "Certificate",
 	"field.proxy":         "HTTP proxy",
+	"field.proxyPassword": "Proxy password",
 	"field.addressing":    "IP address",
 	"field.staticAddress": "Address",
 	"field.staticGateway": "Gateway",
@@ -152,6 +180,7 @@ commands:
 	"field.forwards":      "Port forwards",
 	"ph.password":         "Empty = anonymous",
 	"ph.passwordKeep":     "Saved (leave empty to keep it)",
+	"ph.proxyPassword":    "Empty = none",
 	"ph.cert":             "Server certificate SHA-256 (pin a self-signed cert)",
 	"ph.staticDNS":        "10.0.0.1 (comma separated)",
 	"ph.routes":           "10.0.0.0/8 (one per line)",
@@ -163,6 +192,22 @@ commands:
 	"chk.dns":             "Use the VPN's DNS",
 	"addr.dhcp":           "DHCP",
 	"addr.static":         "Static",
+	// Server certificate
+	"cert.untrustedTitle":      "Unknown Server Certificate",
+	"cert.untrustedText":       "The server of %s presented a certificate that this computer does not trust. Nothing was sent to it.\n\nConnect only if this SHA-256 fingerprint is the one the server's administrator gave you:",
+	"cert.details":             "Subject: %s\nIssuer: %s\nExpires: %s",
+	"cert.trust":               "Trust and Connect",
+	"cert.passwordText":        "Your saved password is never sent to a certificate it was not saved with. To trust this one, type the password:",
+	"cert.passwordPlaceholder": "Password",
+	"cert.changedTitle":        "Server Certificate Changed",
+	"cert.changedText":         "The server of %s presented a certificate that is not the pinned one. Nothing was sent to it.\n\nSomeone may be impersonating the server: ask its administrator before you connect. If the certificate really changed, put its fingerprint in the profile's Certificate field (the password is asked for again).\n\nCertificate presented:",
+	"cert.offTitle":            "Certificate Check Off",
+	"cert.offText":             "These profiles do not check the server certificate: %s.\n\nAnyone on the network between you and the server can pretend to be it, and capture your password or your traffic. Turn the check on? Those that are connected are disconnected; at their next connection, resecon shows the server's fingerprint for you to confirm.",
+	"cert.turnOn":              "Turn On",
+	"cert.keepOff":             "Keep Off",
+	"cert.insecureTitle":       "Turn Off the Certificate Check?",
+	"cert.insecureText":        "Without the check, anyone on the network between you and the server can pretend to be it, and capture your password (in clear text with RADIUS) or your traffic.\n\nFor a server with a self-signed certificate, leave the check on: the first connection shows its fingerprint and pins it once you confirm.",
+	"cert.insecureConfirm":     "Turn Off",
 	// トレイ
 	"tray.noDaemon":        "Cannot reach the daemon",
 	"tray.noProfiles":      "No profiles",
@@ -199,6 +244,7 @@ commands:
 	"update.upToDate":      "resecon %s is the latest version.",
 	"update.devBuild":      "This is a development build (%s). Only release builds check for updates.",
 	"update.checkFailed":   "Could not check for updates: %v",
+	"update.unsigned":      "resecon %s is published but not signed yet. Check again later.",
 	"update.progressTitle": "Updating resecon",
 	"update.downloading":   "Downloading resecon %s…",
 	"update.verifying":     "Checking the download…",

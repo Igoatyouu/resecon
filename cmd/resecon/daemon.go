@@ -18,6 +18,7 @@ import (
 	"github.com/Igoatyouu/resecon/internal/i18n"
 	"github.com/Igoatyouu/resecon/internal/nic"
 	"github.com/Igoatyouu/resecon/internal/service"
+	"github.com/Igoatyouu/resecon/internal/transport"
 )
 
 func runDaemon(args []string) error {
@@ -175,21 +176,78 @@ func (s *configStore) update(f func(c *config.Config) error) error {
 	return nil
 }
 
+// PutProfile adds p (oldName "") or replaces profile oldName with it. Saved passwords sent back
+// redacted are kept only if p does not send them somewhere else (see config.KeepPasswords).
 func (s *configStore) PutProfile(oldName string, p config.Profile) error {
+	// Normalize first: the listener check must see the mode and addresses that will be used
+	if err := p.Normalize(); err != nil {
+		return err
+	}
 	return s.update(func(c *config.Config) error {
 		if oldName == "" {
-			p.KeepPasswords(nil)
+			if err := p.KeepPasswords(nil); err != nil {
+				return err
+			}
+			// After KeepPasswords: the check must see the passwords that will really be used
+			if err := p.CheckListeners(); err != nil {
+				return err
+			}
 			c.Profiles = append(c.Profiles, p)
 			return nil
 		}
 		for i := range c.Profiles {
 			if c.Profiles[i].Name == oldName {
-				p.KeepPasswords(&c.Profiles[i])
+				if err := p.KeepPasswords(&c.Profiles[i]); err != nil {
+					return err
+				}
+				if err := p.CheckListeners(); err != nil {
+					return err
+				}
 				c.Profiles[i] = p
 				return nil
 			}
 		}
 		return fmt.Errorf("%w: %s", engine.ErrNoProfile, oldName)
+	})
+}
+
+// TrustCert pins the server certificate that the last connection attempt of profile name refused
+// as untrusted, if its SHA-256 is fp.
+//
+// Having received the certificate proves little: the daemon sets the routes and DNS of every
+// profile, so a program that can reach the socket can make a profile's server name lead to a host
+// of its own (with another profile). So a profile with a saved password is pinned only with that
+// password (password, which replaces the saved one): a saved password is never sent to a
+// certificate it was not saved with. The proxy password is kept (it is sent before TLS anyway).
+func (s *configStore) TrustCert(name, fp, password string) error {
+	fp = transport.NormalizeFingerprint(fp)
+	ci, used, err := s.m.PendingCert(name)
+	if err != nil {
+		return err
+	}
+	if ci == nil || ci.Problem != engine.CertUntrusted || ci.SHA256 != fp {
+		return i18n.Errorf("api.certNotPresented", name)
+	}
+	return s.update(func(c *config.Config) error {
+		for i := range c.Profiles {
+			p := &c.Profiles[i]
+			if p.Name != name {
+				continue
+			}
+			// The certificate came from this server, through this proxy
+			if p.Server != used.Server || p.Proxy != used.Proxy || p.CertSHA256 != used.CertSHA256 || p.Insecure != used.Insecure {
+				return i18n.Errorf("api.profileChanged", name)
+			}
+			if p.Password != "" && password == "" {
+				return &config.ReentryError{Cert: true}
+			}
+			if password != "" {
+				p.Password = password
+			}
+			p.CertSHA256, p.Insecure = fp, false
+			return nil
+		}
+		return fmt.Errorf("%w: %s", engine.ErrNoProfile, name)
 	})
 }
 

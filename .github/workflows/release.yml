@@ -13,8 +13,15 @@ on:
         description: "Release tag to publish"
         required: true
 
+# Read-only by default: only the release job, which publishes the release, can write.
 permissions:
-  contents: write
+  contents: read
+
+# The tag being released. Scripts read it from the environment ("$TAG") so that no
+# expression is pasted into a shell script (script injection); each job first checks
+# that it looks like vX.Y.Z or vX.Y.Z-rc.N.
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -39,14 +46,65 @@ jobs:
             os: ubuntu-latest
             goos: linux
             goarch: arm64
+    # Matrix values for the scripts, read from the environment like TAG
+    # (GUI is "false" for the entries without gui). GOOS/GOARCH stay on the steps
+    # that need them, so that tools installed with go install are built for the host.
+    env:
+      PLATFORM: ${{ matrix.name }}
+      GUI: ${{ matrix.gui || false }}
     steps:
+      - name: Check the tag
+        shell: bash
+        run: |
+          re='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'
+          if ! [[ "$TAG" =~ $re ]]; then
+            echo "::error::the release tag must look like vX.Y.Z or vX.Y.Z-rc.N"
+            printf 'tag: %q\n' "$TAG"
+            exit 1
+          fi
+
       # 手動実行でもタグの内容をビルドする (実行したブランチの HEAD ではなく)
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
-      - uses: actions/setup-go@v5
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: go.mod
+          # Latest patch release of Go 1.27, the same in CI and in releases: releases must
+          # be built with a patched toolchain, and CI tests that same version. go.mod only
+          # states the minimum Go version. Bump the minor version deliberately, in every
+          # workflow at once.
+          go-version: "1.27"
+          check-latest: true
+          # No build cache in releases: a cache written by another workflow run could change
+          # what gets built
+          cache: false
+
+      # govulncheck runs on the runner: build it for the host, never for the GOOS/GOARCH
+      # of the matrix
+      - name: Install govulncheck
+        shell: bash
+        run: |
+          unset GOOS GOARCH
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+      # Known vulnerabilities reachable from the shipped binaries, checked from source for
+      # the target platform with the cgo setting of the Build step. A finding fails the job.
+      - name: govulncheck
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          pkgs=(./cmd/resecon)
+          cgo=0
+          if [ "$GUI" = "true" ]; then
+            # macOS: the CLI uses cgo, and resecon-gui ships in resecon.app
+            cgo=1
+            pkgs+=(./cmd/resecon-gui)
+          fi
+          CGO_ENABLED=$cgo govulncheck "${pkgs[@]}"
 
       - name: Build
         shell: bash
@@ -55,17 +113,17 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$TAG"
           mkdir -p out
           cgo=0
-          if [ "${{ matrix.gui }}" = "true" ]; then
+          if [ "$GUI" = "true" ]; then
             # ランナーの macOS より古い OS (12 以降) でも起動できるようにする
             export MACOSX_DEPLOYMENT_TARGET=12.0 CGO_CFLAGS=-mmacosx-version-min=12.0 CGO_LDFLAGS=-mmacosx-version-min=12.0
             # macOS の CLI はソケット起動 (launch_activate_socket) のため cgo が要る
             cgo=1
           fi
           CGO_ENABLED=$cgo go build -trimpath -ldflags "-s -w -X main.version=${tag#v}" -o out/resecon ./cmd/resecon
-          if [ "${{ matrix.gui }}" = "true" ]; then
+          if [ "$GUI" = "true" ]; then
             CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X main.version=${tag#v}" -o out/resecon-gui ./cmd/resecon-gui
             # Launchpad から起動できる resecon.app
             packaging/macos/build-app.sh out/resecon-gui out/resecon "${tag#v}" out
@@ -77,12 +135,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
-          asset="resecon-${tag}-${{ matrix.name }}.zip"
+          tag="$TAG"
+          asset="resecon-${tag}-${PLATFORM}.zip"
           cp LICENSE NOTICE README.md out/
           # macOS: only the app (it holds resecon and resecon-gui; the in-app updater installs it).
           # Linux: the resecon binary to put in PATH.
-          if [ "${{ matrix.gui }}" = "true" ]; then
+          if [ "$GUI" = "true" ]; then
             files="resecon.app LICENSE NOTICE README.md"
           else
             files="resecon LICENSE NOTICE README.md"
@@ -92,7 +150,7 @@ jobs:
           unzip -l "$asset"
           echo "asset=$asset" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
           path: ${{ steps.package.outputs.asset }}
@@ -102,23 +160,38 @@ jobs:
     name: Publish release
     needs: build
     runs-on: ubuntu-latest
+    # Creates the release and uploads its assets. The Homebrew tap is pushed with its
+    # own deploy key (HOMEBREW_TAP_DEPLOY_KEY), not with this token.
+    permissions:
+      contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Check the tag
+        shell: bash
+        run: |
+          re='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'
+          if ! [[ "$TAG" =~ $re ]]; then
+            echo "::error::the release tag must look like vX.Y.Z or vX.Y.Z-rc.N"
+            printf 'tag: %q\n' "$TAG"
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
           path: src
+          persist-credentials: false
 
       # The release description is the version's section of CHANGELOG.md (no generated notes)
       - name: Release notes
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$TAG"
           awk -v v="${tag#v}" '
             index($0, "## [" v "]") == 1 { on = 1; next }
             on && /^## \[/ { exit }
@@ -133,7 +206,7 @@ jobs:
 
           ---
 
-          **Install**: see the [README](https://github.com/${{ github.repository }}/blob/${tag}/README.md#installation). On macOS, earlier versions with in-app updates offer this one on their own.
+          **Install**: see the [README](https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/README.md#installation). On macOS, earlier versions with in-app updates offer this one on their own.
 
           Checksums are in \`SHA256SUMS\`.
           EOF
@@ -150,7 +223,7 @@ jobs:
         id: relflags
         shell: bash
         run: |
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$TAG"
           if [[ "$tag" =~ -rc\.[0-9]+$ ]]; then
             echo "prerelease=true"  >> "$GITHUB_OUTPUT"
             echo "make_latest=false" >> "$GITHUB_OUTPUT"
@@ -160,7 +233,7 @@ jobs:
           fi
 
       - name: Publish
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: ${{ github.event.inputs.tag || github.ref_name }}
@@ -179,8 +252,9 @@ jobs:
         shell: bash
         env:
           HAS_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
+          PRERELEASE: ${{ steps.relflags.outputs.prerelease }}
         run: |
-          if [ "${{ steps.relflags.outputs.prerelease }}" = "true" ]; then
+          if [ "$PRERELEASE" = "true" ]; then
             echo "::notice::pre-release: the Homebrew tap is not updated"
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           elif [ "$HAS_KEY" != "true" ]; then
@@ -190,7 +264,7 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.tap.outputs.enabled == 'true'
         with:
           repository: Igoatyouu/homebrew-tap
@@ -202,7 +276,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          tag="$TAG"
           src/packaging/homebrew/generate.sh "$tag" dist tap
           cd tap
           git config user.name "github-actions[bot]"

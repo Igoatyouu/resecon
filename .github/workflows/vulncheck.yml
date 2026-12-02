@@ -1,0 +1,56 @@
+name: govulncheck
+
+# Known vulnerabilities (Go vulnerability database) reachable from the code: on main, on pull
+# requests, and every week since new vulnerabilities are published without any change here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 5 * * 1" # Mondays, 05:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: govulncheck (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          # Latest patch release of Go 1.27, the same in CI and in releases: releases must
+          # be built with a patched toolchain, and CI tests that same version. go.mod only
+          # states the minimum Go version. Bump the minor version deliberately, in every
+          # workflow at once.
+          go-version: "1.27"
+          check-latest: true
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: govulncheck
+        # resecon-gui needs the X11 / OpenGL libraries on Linux: the macOS job checks it
+        run: govulncheck $(go list ./... | grep -v /cmd/resecon-gui)
+
+  macos:
+    name: govulncheck (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.27" # see the Linux job
+          check-latest: true
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - name: govulncheck
+        # Every package, resecon-gui included (it needs cgo)
+        env:
+          CGO_ENABLED: "1"
+        run: govulncheck ./...

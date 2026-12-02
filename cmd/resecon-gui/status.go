@@ -10,8 +10,10 @@ import (
 	"fyne.io/fyne/v2/layout"
 	"fyne.io/fyne/v2/widget"
 
+	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/engine"
 	"github.com/Igoatyouu/resecon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/transport"
 )
 
 var stateKey = map[engine.State]string{
@@ -33,6 +35,12 @@ var stateMark = map[engine.State]string{
 }
 
 func stateText(s engine.State) string { return stateMark[s] + " " + stateLabel(s) }
+
+var certCheckKey = map[string]string{
+	config.CertCheckSystem: "certCheck.system",
+	config.CertCheckPinned: "certCheck.pinned",
+	config.CertCheckOff:    "certCheck.off",
+}
 
 // isActive は接続を試みている (切断操作の対象になる) 状態か。
 func isActive(s engine.State) bool {
@@ -88,7 +96,13 @@ func detailRows(s engine.Status) [][2]string {
 	add("detail.server", s.Server)
 	add("detail.hubUser", s.Hub+" / "+s.User)
 	add("detail.mode", s.Mode)
+	if k := certCheckKey[s.CertCheck]; k != "" {
+		add("detail.certCheck", i18n.T(k))
+	}
 	add("detail.error", s.Error)
+	if s.Cert != nil {
+		add("detail.refusedCert", transport.FormatFingerprint(s.Cert.SHA256))
+	}
 	add("detail.address", s.Address)
 	add("detail.gateway", s.Gateway)
 	add("detail.dns", strings.Join(s.DNS, ", "))

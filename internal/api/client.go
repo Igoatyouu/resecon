@@ -143,6 +143,13 @@ func (c *Client) MoveProfile(ctx context.Context, name string, index int) error 
 	return c.doBody(ctx, http.MethodPost, "/v1/config/profiles/"+url.PathEscape(name)+"/move", moveRequest{Index: index}, nil)
 }
 
+// TrustCert pins the server certificate that the last connection attempt of profile name refused,
+// whose SHA-256 is fingerprint (engine.Status.Cert). A profile with a saved password needs it:
+// password then replaces the saved one.
+func (c *Client) TrustCert(ctx context.Context, name, fingerprint, password string) error {
+	return c.doBody(ctx, http.MethodPost, "/v1/config/profiles/"+url.PathEscape(name)+"/trust", trustRequest{SHA256: fingerprint, Password: password}, nil)
+}
+
 // Events は状態変化のたびに fn を呼ぶ。ctx が終わるか接続が切れると戻る。
 func (c *Client) Events(ctx context.Context, fn func([]engine.Status)) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://resecon/v1/events", nil)

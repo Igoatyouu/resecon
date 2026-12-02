@@ -103,8 +103,11 @@ HTTP + JSON over a Unix socket.
 | `GET /v1/config/profiles` | Profiles, passwords removed |
 | `POST /v1/config/profiles/{name}/move` | Move a profile to another position (`{"index": 0}`) |
 | `POST /v1/config/profiles`, `PUT /v1/config/profiles/{name}`, `DELETE ...` | Edit profiles. The daemon validates, writes the file and applies it |
+| `POST /v1/config/profiles/{name}/trust` | Pin the certificate the last connection attempt refused (`{"cert_sha256": "...", "password": "..."}`) |
 
-Passwords never leave the daemon: `GET` returns `password_set` instead, and a `PUT` with an empty password and `password_set` keeps the stored one.
+Passwords never leave the daemon: `GET` returns `password_set` (and `proxy_password_set`, with the password removed from `proxy`) instead, and a `PUT` with an empty password and `password_set` keeps the stored one. It keeps it only if the server, hub, user, authentication, proxy and certificate check are unchanged (`config.Profile.KeepPasswords`); otherwise the `PUT` fails and the password must be sent again. Socket access thus lets a program use the saved credentials with the servers they were saved for, never send them elsewhere.
+
+When a connection stops on the server certificate, the status of the profile carries it (`cert`: `untrusted` or `changed`, with its SHA-256) and the profile stays stopped. `.../trust` pins only a certificate the daemon received itself, from that profile's server, and only with the profile's password if one is saved (`password_saved` in the status): the daemon sets the routes and DNS of every profile, so a client of the socket could make a server name lead to its own host and present its own certificate. A saved password is thus never sent to a certificate it was not saved with. Pinning anything else is an edit.
 
 ## Service registration
 

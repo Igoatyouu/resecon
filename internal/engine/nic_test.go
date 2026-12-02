@@ -83,6 +83,46 @@ func TestNICSettingsDropsWidePushedRoutes(t *testing.T) {
 	}
 }
 
+// A domain pushed by the hub sends the lookups of every name under it to the hub's DNS server, even
+// when "Use the VPN's DNS" is off: a top-level domain such as "com" would take most of them.
+func TestNICSettingsRejectsPublicSuffixDomains(t *testing.T) {
+	l := pushedLease()
+	l.Domain = "com"
+	// Names that are not in the public DNS (corp, lan, internal, home.arpa) cannot take public
+	// names: hubs use them for split DNS
+	l.Search = []string{"co.uk", "github.io", "fr.", "io", "rd.example", "Corp.Example.COM", "corp", "lan", "internal", "home.arpa"}
+	s := nicSettings(config.Profile{Mode: config.ModeNIC}, l, nil)
+	if want := []string{"rd.example", "Corp.Example.COM", "corp", "lan", "internal", "home.arpa"}; !reflect.DeepEqual(s.DNSDomains, want) {
+		t.Errorf("DNSDomains = %q, want %q", s.DNSDomains, want)
+	}
+}
+
+// Routes to public networks pushed by the hub (8.0.0.0/8 holds 8.8.8.8, a common DNS server) are
+// only applied when the profile asks for them.
+func TestNICSettingsPushedRoutesArePrivateByDefault(t *testing.T) {
+	l := pushedLease()
+	gw := netip.MustParseAddr("192.168.101.1")
+	l.Routes = nil
+	for _, r := range []string{"8.0.0.0/8", "1.0.0.0/8", "203.0.113.0/24", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "172.15.0.0/16"} {
+		l.Routes = append(l.Routes, l2.Route{Dst: netip.MustParsePrefix(r), Gateway: gw})
+	}
+	dsts := func(rs []l2.Route) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.Dst.String())
+		}
+		return out
+	}
+	s := nicSettings(config.Profile{Mode: config.ModeNIC}, l, nil)
+	if want := []string{"10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10"}; !reflect.DeepEqual(dsts(s.PushedRoutes), want) {
+		t.Errorf("PushedRoutes = %v, want %v", dsts(s.PushedRoutes), want)
+	}
+	p := config.Profile{Mode: config.ModeNIC, NIC: config.NIC{AcceptPublicRoutes: true}}
+	if s := nicSettings(p, l, nil); len(s.PushedRoutes) != len(l.Routes) {
+		t.Errorf("accept_public_routes: PushedRoutes = %v", dsts(s.PushedRoutes))
+	}
+}
+
 func TestNICSettingsRejectsUnsafePushedDomains(t *testing.T) {
 	l := pushedLease()
 	l.Domain = "evil.example\nset State:/Network/Global/Proxies"

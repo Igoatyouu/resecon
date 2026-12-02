@@ -13,6 +13,7 @@ All commands except `service`, `daemon`, `debug` and `version` talk to the runni
 | [`status [profile]`](#status) | Lists the profiles, or shows the details of one |
 | [`connect <profile>`](#connect) | Connects and waits until the connection is up |
 | [`disconnect <profile>`](#disconnect) | Disconnects |
+| [`trust <profile> [sha256]`](#trust) | Trusts the server certificate the last connection stopped on, then connects |
 | [`reload`](#reload) | Makes the daemon re-read the config file |
 | [`service install` / `uninstall`](#service) | Registers or removes the daemon |
 | [`daemon`](#daemon) | Runs the daemon in the foreground |
@@ -41,6 +42,8 @@ resecon connect office
 
 Waits up to 60 seconds for the connection. If it fails, the error is printed and the daemon keeps retrying in the background; run `resecon disconnect office` to stop it.
 
+If the server's certificate is not trusted (self-signed, and not pinned yet) or is not the pinned one, the connection stops before anything is sent, and the error shows the certificate's SHA-256. See [trust](#trust).
+
 Alias: `up`.
 
 ## disconnect
@@ -50,6 +53,19 @@ resecon disconnect office
 ```
 
 Alias: `down`.
+
+## trust
+
+```sh
+resecon trust office
+resecon trust office 0E:84:DE:D0:…   # the fingerprint the server's administrator gave you
+```
+
+Trusts the self-signed certificate that the last `connect` of the profile stopped on, then connects. Without a fingerprint, it shows the certificate and asks; with one, it trusts the certificate only if the server presented that one. The fingerprint is saved in `cert_sha256`.
+
+If the profile has a saved password, `trust` asks for it (or reads it from standard input when that is not a terminal): a saved password is never sent to a certificate it was not saved with.
+
+A certificate that changed (not the one in `cert_sha256`) cannot be trusted this way: someone may be impersonating the server. Check with its administrator, then edit `cert_sha256` (the password is asked for again). See [Server certificate](configuration.md#server-certificate).
 
 ## reload
 

@@ -2,6 +2,30 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.5.3] - 2026-12-02
+
+### Security
+
+- New profiles check the server certificate again. The first connection to a server with a self-signed certificate stops before anything is sent and shows the certificate's SHA-256 fingerprint; once you confirm it (**Trust and Connect** in the app, `resecon trust` on the command line, with the profile's password if one is saved), it is pinned. A certificate that differs from the pinned one stops the connection. For profiles that have the check off, such as those created by 0.5.2, the app offers to turn it on.
+- Ticking **Do not verify the certificate** asks for confirmation first.
+- A saved password is no longer reused when the server, hub, user, authentication, proxy or certificate check of a profile changes: type it again. Before, a program that could reach the daemon's socket could send it to a server of its choice.
+- The daemon no longer returns the HTTP proxy password. The app has a separate **Proxy password** field.
+- SOCKS5 and port forwards listen only on this computer, unless the profile sets `allow_remote = true` (a SOCKS5 server open to the network also needs a user name and password).
+- DNS domains pushed by the hub that are public suffixes (`com`, `co.uk`, …) are ignored; names outside the public DNS (`corp`, `lan`, `home.arpa`) still work. Routes pushed to public addresses are applied only with `nic.accept_public_routes = true`.
+- Host names of servers and proxies must be ASCII (internationalized names in their `xn--` form), so that a look-alike name cannot pass for the saved one.
+- macOS: resecon no longer changes or deletes routes it did not add, such as those of another VPN or of the local network. With `default_gateway`, a route of another VPN that takes all traffic stops the connection instead of being taken over.
+- With `default_gateway`, IPv6 traffic outside the local networks is blocked, since resecon carries only IPv4, and the server is reached over IPv4. The routes that stay after a daemon is killed (the route to the server, the IPv6 block) are removed when it starts again.
+- macOS updates: the installer checks the download again as administrator, on a copy only the administrator can write, installs from that copy and registers the daemon from it. The app in `/Applications` then belongs to the administrator.
+- From this version on, the app installs only updates signed with the resecon release key, which is kept off GitHub: someone who took over the GitHub account or the repository could not publish an update the app installs. See [Signed releases](https://github.com/Igoatyouu/resecon/blob/main/docs/updates.md#signed-releases).
+- Messages from the server during the connection are limited to 8 MB.
+- Releases are built with the latest patch release of Go 1.27 and scanned with govulncheck; the workflows use actions pinned to a commit.
+
+### Added
+
+- `resecon trust <profile> [sha256]`.
+- The connection info shows how the server certificate is checked, and the fingerprint of a refused one.
+- Builds can turn in-app updates off: `-ldflags "-X github.com/Igoatyouu/resecon/internal/update.Repo="`.
+
 ## [0.5.2] - 2026-12-01
 
 ### Added
@@ -49,6 +73,7 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.5.3]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.3
 [0.5.2]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.2
 [0.5.1]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.1
 [0.5.0]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.0
