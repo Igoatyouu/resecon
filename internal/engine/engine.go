@@ -50,6 +50,8 @@ type Status struct {
 	Socks       string   `json:"socks,omitempty"`
 	Forwards    []string `json:"forwards,omitempty"`
 	AutoConnect bool     `json:"auto_connect"`
+	// AskPassword: connecting needs the password (the profile does not save it).
+	AskPassword bool `json:"ask_password,omitempty"`
 	// CertCheck is how the server certificate is checked (config.CertCheckSystem, Pinned or Off).
 	CertCheck string `json:"cert_check,omitempty"`
 	// PasswordSaved: the profile has a saved password (trusting a new certificate then needs it).
@@ -79,6 +81,10 @@ type CertInfo struct {
 
 // ErrNoProfile は存在しないプロファイル名。
 var ErrNoProfile = errors.New("no such profile")
+
+// ErrPasswordRequired: the profile asks for its password at each connection (ask_password), and
+// none was given.
+var ErrPasswordRequired = errors.New("this profile asks for its password at each connection: type it")
 
 // Manager は全プロファイルを管理する。
 type Manager struct {
@@ -133,7 +139,7 @@ func (m *Manager) Apply(cfg *config.Config) {
 	}
 	wg.Wait()
 	for _, r := range starting {
-		r.start()
+		r.start("") // auto_connect: never with ask_password
 	}
 }
 
@@ -148,7 +154,9 @@ func (m *Manager) get(name string) (*runner, error) {
 }
 
 // Connect はプロファイルを接続状態にする (既に接続中なら何もしない)。
-func (m *Manager) Connect(name string) error {
+// password is for a profile that asks for it at each connection (ask_password), and ignored by
+// others: it is kept in memory until the profile stops.
+func (m *Manager) Connect(name, password string) error {
 	// 取得と開始をロック内で行う。間に Apply が入って置き換え済みの古い runner を
 	// 開始してしまうと、どこからも止められなくなるため (start は待たないのでロック内で安全)
 	m.mu.Lock()
@@ -157,8 +165,7 @@ func (m *Manager) Connect(name string) error {
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNoProfile, name)
 	}
-	r.start()
-	return nil
+	return r.start(password)
 }
 
 // PendingCert returns the certificate the last attempt of profile name refused (nil if none), with

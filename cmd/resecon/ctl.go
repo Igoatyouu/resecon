@@ -112,9 +112,20 @@ func runConnect(args []string) error {
 	c, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cl := client()
+	// A profile that does not save its password (ask_password) needs it to connect
+	var password string
+	if st, err := cl.Status(c); err == nil {
+		for _, s := range st {
+			if s.Name == args[0] && s.AskPassword && s.State != engine.StateConnected {
+				if password, err = readSecret(i18n.T("cli.connectPasswordPrompt", args[0])); err != nil || password == "" {
+					return i18n.Errorf("cli.passwordNeeded", args[0])
+				}
+			}
+		}
+	}
 	// この時刻より前のエラー (前回の試行の結果) で失敗と判定しないため
 	t0 := time.Now().Add(-time.Second)
-	if err := cl.Connect(c, args[0]); err != nil {
+	if err := cl.Connect(c, args[0], password); err != nil {
 		return err
 	}
 	// 接続完了 (またはこのあとに起きたエラー) まで待つ

@@ -30,6 +30,9 @@ type runner struct {
 
 	mu     sync.Mutex
 	status Status
+	// typed is the password given to Connect for a profile that does not save it (ask_password),
+	// until it stops.
+	typed  string
 	cancel context.CancelFunc
 	done   chan struct{}
 
@@ -41,7 +44,7 @@ type dialerBox struct{ d forward.Dialer }
 
 func newRunner(p config.Profile, m *Manager) *runner {
 	r := &runner{profile: p, m: m, mac: profileMAC(p.Name)}
-	r.status = Status{Name: p.Name, Mode: p.Mode, Server: p.Server, Hub: p.Hub, User: p.User, State: StateDisconnected, Since: time.Now(), AutoConnect: p.AutoConnect, CertCheck: p.CertCheck(), PasswordSaved: p.Password != ""}
+	r.status = Status{Name: p.Name, Mode: p.Mode, Server: p.Server, Hub: p.Hub, User: p.User, State: StateDisconnected, Since: time.Now(), AutoConnect: p.AutoConnect, CertCheck: p.CertCheck(), PasswordSaved: p.Password != "", AskPassword: p.AskPassword}
 	return r
 }
 
@@ -97,21 +100,38 @@ func (r *runner) setState(st State, err error) {
 	})
 }
 
-func (r *runner) start() {
+func (r *runner) start(password string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cancel != nil {
-		return
+		return nil
+	}
+	if r.profile.AskPassword {
+		if password == "" {
+			return ErrPasswordRequired
+		}
+		r.typed = password
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel, r.done = cancel, make(chan struct{})
 	go r.run(ctx, r.done)
+	return nil
+}
+
+// password is the VPN password of this connection: the saved one, or the one typed for it.
+func (r *runner) password() string {
+	if !r.profile.AskPassword {
+		return r.profile.Password
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.typed
 }
 
 func (r *runner) stop() {
 	r.mu.Lock()
 	cancel, done := r.cancel, r.done
-	r.cancel, r.done = nil, nil
+	r.cancel, r.done, r.typed = nil, nil, ""
 	r.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -161,6 +181,15 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 		}
 		r.logf("disconnected: %v", err)
 		var se *proto.ServerError
+		if r.profile.AskPassword && errors.As(err, &se) && se.Code == errAuthFailed {
+			// A typed password that the server refuses is not tried again: it is asked for again
+			for _, ln := range lns {
+				ln.Close()
+			}
+			r.setState(StateFailed, err)
+			r.stopSelf(done)
+			return
+		}
 		if errors.As(err, &se) && (se.Code == 8 || se.Code == 9 || se.Code == 7) {
 			// HUB 無し・認証失敗は再試行しても直らないが、設定変更までゆっくり再試行する
 			backoff = maxBackoff
@@ -182,6 +211,9 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 	r.logf("stopped")
 }
 
+// errAuthFailed is the server's error for a wrong user name or password (ERR_AUTH_FAILED).
+const errAuthFailed = 9
+
 // stopSelf marks the runner as stopped from inside run (done is the run's channel), so that the
 // next Connect starts it again.
 func (r *runner) stopSelf(done chan struct{}) {
@@ -189,7 +221,7 @@ func (r *runner) stopSelf(done chan struct{}) {
 	defer r.mu.Unlock()
 	if r.done == done {
 		r.cancel()
-		r.cancel, r.done = nil, nil
+		r.cancel, r.done, r.typed = nil, nil, ""
 	}
 }
 
@@ -253,8 +285,9 @@ func (r *runner) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	login := proto.LoginConfig{Hub: p.Hub, Username: p.User, Password: p.Password, AuthType: proto.AuthPassword}
-	if p.Password == "" {
+	password := r.password()
+	login := proto.LoginConfig{Hub: p.Hub, Username: p.User, Password: password, AuthType: proto.AuthPassword}
+	if password == "" {
 		login.AuthType = proto.AuthAnonymous
 	} else if p.Auth == config.AuthRadius {
 		login.AuthType = proto.AuthPlainPassword

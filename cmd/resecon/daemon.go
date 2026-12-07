@@ -361,7 +361,7 @@ func (s *configStore) TrustCert(name, fp, password string) error {
 			if p.Password != "" && password == "" {
 				return &config.ReentryError{Cert: true}
 			}
-			if password != "" {
+			if password != "" && !p.AskPassword { // never saved for those
 				p.Password = password
 			}
 			p.CertSHA256, p.Insecure = fp, false

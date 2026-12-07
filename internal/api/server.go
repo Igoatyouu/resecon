@@ -208,6 +208,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		code = http.StatusNotFound
 	case errors.Is(err, config.ErrProfilesLocked):
 		code = http.StatusForbidden
+	case errors.Is(err, engine.ErrPasswordRequired):
+		code = http.StatusUnauthorized
 	}
 	writeJSON(w, code, errorBody{err.Error()})
 }
@@ -216,8 +218,18 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Manager.Status())
 }
 
+// connectRequest is the optional body of POST /v1/profiles/{name}/connect.
+type connectRequest struct {
+	Password string `json:"password,omitempty"` // for a profile that does not save it (ask_password)
+}
+
 func (s *Server) connect(w http.ResponseWriter, r *http.Request) {
-	if err := s.Manager.Connect(r.PathValue("name")); err != nil {
+	var req connectRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
+		return
+	}
+	if err := s.Manager.Connect(r.PathValue("name"), req.Password); err != nil {
 		writeErr(w, err)
 		return
 	}

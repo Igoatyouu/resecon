@@ -183,7 +183,7 @@ func TestTrustCertPinsOnlyTheCertificateTheServerPresented(t *testing.T) {
 	if err := s.TrustCert("a", fp, "secret"); err == nil {
 		t.Fatal("trusted a certificate before the server presented it")
 	}
-	if err := s.m.Connect("a"); err != nil {
+	if err := s.m.Connect("a", ""); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
@@ -224,7 +224,7 @@ func TestTrustCertAnonymousProfile(t *testing.T) {
 	sum := sha256.Sum256(srv.Certificate().Raw)
 	fp := hex.EncodeToString(sum[:])
 	s, path := newStore(t, "[[profile]]\nname = \"a\"\nserver = \""+srv.Listener.Addr().String()+"\"\nhub = \"VPN\"\nuser = \"u\"\nmode = \"socks\"\n\n[profile.socks]\nlisten = \"127.0.0.1:0\"\n")
-	if err := s.m.Connect("a"); err != nil {
+	if err := s.m.Connect("a", ""); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); s.m.Status()[0].Cert == nil; time.Sleep(20 * time.Millisecond) {
@@ -294,7 +294,7 @@ func TestLockedProfilesRefuseTrust(t *testing.T) {
 	sum := sha256.Sum256(srv.Certificate().Raw)
 	fp := hex.EncodeToString(sum[:])
 	s, _ := newStore(t, "[api]\nlock_profiles = true\n\n[[profile]]\nname = \"a\"\nserver = \""+srv.Listener.Addr().String()+"\"\nhub = \"VPN\"\nuser = \"u\"\nmode = \"socks\"\n\n[profile.socks]\nlisten = \"127.0.0.1:0\"\n")
-	if err := s.m.Connect("a"); err != nil {
+	if err := s.m.Connect("a", ""); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); s.m.Status()[0].Cert == nil; time.Sleep(20 * time.Millisecond) {
@@ -383,5 +383,30 @@ func TestPutProfileRefusesNewPrivilegedPorts(t *testing.T) {
 		if err := s.PutProfile("", p); err == nil {
 			t.Errorf("a new profile with SOCKS5 on %s was saved", l)
 		}
+	}
+}
+
+// A password typed to trust a certificate for a profile that does not save its password is not
+// written to the config file.
+func TestTrustCertDoesNotSaveAnAskedPassword(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	fp := hex.EncodeToString(sum[:])
+	s, path := newStore(t, "[[profile]]\nname = \"a\"\nserver = \""+srv.Listener.Addr().String()+"\"\nhub = \"VPN\"\nuser = \"u\"\nask_password = true\nmode = \"socks\"\n\n[profile.socks]\nlisten = \"127.0.0.1:0\"\n")
+	if err := s.m.Connect("a", "typed"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); s.m.Status()[0].Cert == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no certificate problem reported: %+v", s.m.Status())
+		}
+	}
+	if err := s.TrustCert("a", fp, "typed"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	if strings.Contains(string(b), "typed") {
+		t.Errorf("the typed password was saved:\n%s", b)
 	}
 }

@@ -137,15 +137,24 @@ func (g *gui) showUntrustedCert(s engine.Status) {
 	// A saved password is not sent to a certificate it was not saved with (the daemon refuses):
 	// whoever trusts the certificate types the password
 	password := widget.NewPasswordEntry()
-	if s.PasswordSaved {
+	switch {
+	case s.PasswordSaved:
 		password.SetPlaceHolder(i18n.T("cert.passwordPlaceholder"))
 		content.Add(certDialogText(i18n.T("cert.passwordText")))
 		content.Add(password)
+	case s.AskPassword: // to connect right after
+		password.SetPlaceHolder(i18n.T("cert.passwordPlaceholder"))
+		content.Add(certDialogText(i18n.T("cert.askPasswordText")))
+		content.Add(password)
 	}
-	name, fp := s.Name, c.SHA256
+	name, fp, ask := s.Name, c.SHA256, s.AskPassword
 	d := dialog.NewCustomConfirm(title, i18n.T("cert.trust"), i18n.T("btn.cancel"), content, func(ok bool) {
 		if ok {
-			g.trustCert(name, fp, password.Text)
+			if ask {
+				g.trustCert(name, fp, "", password.Text)
+			} else {
+				g.trustCert(name, fp, password.Text, "")
+			}
 		}
 	}, w)
 	d.SetConfirmImportance(widget.WarningImportance)
@@ -160,9 +169,10 @@ func (g *gui) showChangedCert(s engine.Status) {
 	d.Show()
 }
 
-// trustCert pins the certificate the daemon refused for profile name, then connects. A refusal
+// trustCert pins the certificate the daemon refused for profile name, then connects. password
+// replaces the saved one; typed is for a profile that does not save it (ask_password). A refusal
 // (no password, another certificate presented meanwhile, the profile changed) is shown in a dialog.
-func (g *gui) trustCert(name, fp, password string) {
+func (g *gui) trustCert(name, fp, password, typed string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -176,7 +186,7 @@ func (g *gui) trustCert(name, fp, password string) {
 			if g.trustDone != nil {
 				g.trustDone <- name
 			}
-			err = g.client.Connect(ctx, name)
+			err = g.client.Connect(ctx, name, typed)
 		}
 		if err != nil {
 			fyne.Do(func() {
@@ -236,4 +246,22 @@ func (g *gui) turnCertCheckOn(names []string) {
 			dialog.ShowError(err, g.manager.w)
 		})
 	}
+}
+
+// askPassword asks for the password of profile name in the connection manager, then calls connect
+// with it (main goroutine).
+func (g *gui) askPassword(name string, connect func(password string)) {
+	g.showManagerWindow()
+	password := widget.NewPasswordEntry()
+	password.SetPlaceHolder(i18n.T("cert.passwordPlaceholder"))
+	items := []*widget.FormItem{widget.NewFormItem(i18n.T("field.password"), password)}
+	d := dialog.NewForm(i18n.T("ask.title", name), i18n.T("btn.connect"), i18n.T("btn.cancel"), items, func(ok bool) {
+		if ok && password.Text != "" {
+			connect(password.Text)
+		}
+	}, g.manager.w)
+	password.OnSubmitted = func(string) { d.Submit() }
+	d.Resize(fyne.NewSize(400, 0))
+	d.Show()
+	g.manager.w.Canvas().Focus(password)
 }

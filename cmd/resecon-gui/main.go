@@ -379,9 +379,17 @@ func (g *gui) toggleAutostart() {
 }
 
 func (g *gui) connect(name string) {
-	if name != "" {
-		g.call(func(ctx context.Context) error { return g.client.Connect(ctx, name) })
+	if name == "" {
+		return
 	}
+	// A profile that does not save its password (ask_password) needs it to connect
+	if st := findStatus(g.status, name); st != nil && st.AskPassword && !isActive(st.State) {
+		g.askPassword(name, func(password string) {
+			g.call(func(ctx context.Context) error { return g.client.Connect(ctx, name, password) })
+		})
+		return
+	}
+	g.call(func(ctx context.Context) error { return g.client.Connect(ctx, name, "") })
 }
 
 func (g *gui) disconnect(name string) {

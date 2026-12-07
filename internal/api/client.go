@@ -84,8 +84,13 @@ func (c *Client) Status(ctx context.Context) ([]engine.Status, error) {
 	return st, c.do(ctx, http.MethodGet, "/v1/status", &st)
 }
 
-func (c *Client) Connect(ctx context.Context, name string) error {
-	return c.do(ctx, http.MethodPost, "/v1/profiles/"+url.PathEscape(name)+"/connect", nil)
+// Connect connects profile name. password is for a profile that does not save it (ask_password).
+func (c *Client) Connect(ctx context.Context, name, password string) error {
+	var body any
+	if password != "" {
+		body = connectRequest{Password: password}
+	}
+	return c.doBody(ctx, http.MethodPost, "/v1/profiles/"+url.PathEscape(name)+"/connect", body, nil)
 }
 
 func (c *Client) Disconnect(ctx context.Context, name string) error {

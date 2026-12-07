@@ -38,6 +38,7 @@ type profileEditor struct {
 	socksListen, routes, dnsDomains, forwards      *widget.Entry
 	mode, addressing                               *widget.RadioGroup
 	autoConnect, insecure, defaultGW, dns, radius  *widget.Check
+	askPassword                                    *widget.Check
 
 	form               *fyne.Container
 	staticRows         []formRow
@@ -121,6 +122,7 @@ func (e *profileEditor) build() {
 	e.autoConnect = widget.NewCheck(i18n.T("chk.autoConnect"), nil)
 	e.insecure = widget.NewCheck(i18n.T("chk.insecure"), e.confirmInsecure)
 	e.radius = widget.NewCheck(i18n.T("chk.radius"), nil)
+	e.askPassword = widget.NewCheck(i18n.T("chk.askPassword"), func(bool) { e.updatePasswordFields() })
 	e.socksListen = entry("127.0.0.1:1080")
 	e.defaultGW = widget.NewCheck(i18n.T("chk.defaultGW"), nil)
 	e.dns = widget.NewCheck(i18n.T("chk.dns"), nil)
@@ -146,6 +148,7 @@ func (e *profileEditor) build() {
 	row("field.hub", e.hub)
 	row("field.user", e.user)
 	row("field.password", e.password)
+	row("", e.askPassword)
 	row("", e.radius)
 	row("field.mode", e.mode)
 	row("", e.autoConnect)
@@ -196,7 +199,7 @@ func (e *profileEditor) entries() []*widget.Entry {
 }
 
 func (e *profileEditor) checks() []*widget.Check {
-	return []*widget.Check{e.autoConnect, e.insecure, e.defaultGW, e.dns}
+	return []*widget.Check{e.autoConnect, e.insecure, e.defaultGW, e.dns, e.askPassword}
 }
 
 // rebuild は入力中の値を保ったまま現在の言語で作り直す。
@@ -253,7 +256,29 @@ func (e *profileEditor) updateVisibility() {
 		r.setVisible(nic)
 	}
 	e.dnsDomainRow.setVisible(nic && e.dns.Checked)
+	e.updatePasswordFields()
 	e.form.Refresh()
+}
+
+// updatePasswordFields: a profile that asks for its password at each connection saves none, and
+// cannot connect automatically.
+func (e *profileEditor) updatePasswordFields() {
+	if e.askPassword.Checked {
+		e.password.SetText("")
+		e.password.SetPlaceHolder(i18n.T("ph.passwordAsked"))
+		e.password.Disable()
+		e.autoConnect.SetChecked(false)
+		e.autoConnect.Disable()
+		return
+	}
+	if e.password.Disabled() {
+		e.password.SetPlaceHolder(i18n.T("ph.password"))
+		if e.orig != nil && e.orig.PasswordSet {
+			e.password.SetPlaceHolder(i18n.T("ph.passwordKeep"))
+		}
+		e.password.Enable()
+		e.autoConnect.Enable()
+	}
 }
 
 // origName は編集元の名前 (新規なら "")。
@@ -335,6 +360,7 @@ func (e *profileEditor) fill(p config.Profile) {
 	e.user.SetText(p.User)
 	e.password.SetText(p.Password)
 	e.radius.SetChecked(p.Auth == config.AuthRadius)
+	e.askPassword.SetChecked(p.AskPassword)
 	e.mode.SetSelected(p.Mode)
 	e.autoConnect.SetChecked(p.AutoConnect)
 	e.cert.SetText(p.CertSHA256)
@@ -376,6 +402,7 @@ func (e *profileEditor) collect() (config.Profile, error) {
 		Password:    e.password.Text,
 		Mode:        e.mode.Selected,
 		AutoConnect: e.autoConnect.Checked,
+		AskPassword: e.askPassword.Checked,
 		CertSHA256:  strings.TrimSpace(e.cert.Text),
 		Insecure:    e.insecure.Checked,
 		Proxy:       strings.TrimSpace(e.proxy.Text),
@@ -406,7 +433,7 @@ func (e *profileEditor) collect() (config.Profile, error) {
 	var origProxyPW bool
 	if e.orig != nil {
 		// パスワードが空欄なら保存済みのものを使う。フォームに無い SOCKS5 認証も引き継ぐ
-		p.PasswordSet = e.orig.PasswordSet && p.Password == ""
+		p.PasswordSet = e.orig.PasswordSet && p.Password == "" && !p.AskPassword
 		p.Socks.Username, p.Socks.Password, p.Socks.PasswordSet = e.orig.Socks.Username, e.orig.Socks.Password, e.orig.Socks.PasswordSet
 		// Settings only the config file has
 		p.Socks.AllowRemote = e.orig.Socks.AllowRemote

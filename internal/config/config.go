@@ -52,7 +52,10 @@ type Profile struct {
 	Password string `toml:"password,omitempty" json:"password,omitempty"` // 空なら匿名認証
 	// PasswordSet は API 専用 (ファイルには書かない)。GET ではパスワードを返さずこれを true にし、
 	// PUT で Password が空かつ true なら保存済みのパスワードを引き継ぐ
-	PasswordSet bool   `toml:"-" json:"password_set,omitempty"`
+	PasswordSet bool `toml:"-" json:"password_set,omitempty"`
+	// AskPassword: the password is not saved; it is typed at each connection and kept in memory
+	// until the profile is disconnected. Not with auto_connect.
+	AskPassword bool   `toml:"ask_password,omitempty" json:"ask_password,omitempty"`
 	Auth        string `toml:"auth,omitempty" json:"auth,omitempty"` // "" (パスワード) | "radius"
 	Mode        string `toml:"mode,omitempty" json:"mode,omitempty"` // "socks" | "nic"
 	AutoConnect bool   `toml:"auto_connect,omitempty" json:"auto_connect,omitempty"`
@@ -568,6 +571,12 @@ func (p *Profile) Normalize() error {
 	}
 	if p.Auth != "" && p.Auth != AuthRadius {
 		return i18n.Errorf("cfg.unknownAuth", p.Auth)
+	}
+	if p.AskPassword {
+		if p.AutoConnect {
+			return i18n.Errorf("cfg.askPasswordAutoConnect")
+		}
+		p.Password, p.PasswordSet = "", false // never saved
 	}
 	if p.Mode == ModeSocks && p.Socks.Listen == "" {
 		p.Socks.Listen = "127.0.0.1:1080"

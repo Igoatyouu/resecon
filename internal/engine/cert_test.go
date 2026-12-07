@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +48,7 @@ func startProfile(t *testing.T, p config.Profile) *Manager {
 	m.Logf = t.Logf
 	t.Cleanup(m.Close)
 	m.Apply(&config.Config{Profiles: []config.Profile{p}})
-	if err := m.Connect(p.Name); err != nil {
+	if err := m.Connect(p.Name, ""); err != nil {
 		t.Fatal(err)
 	}
 	return m
@@ -164,5 +165,34 @@ func TestRadiusProfileNeedsAPinnedCertificate(t *testing.T) {
 	p.Auth = ""
 	if o := transportOptions(p); o.RequirePin {
 		t.Error("password profile dials with RequirePin")
+	}
+}
+
+// A profile that does not save its password needs one to connect; it is kept in memory only
+// while the profile runs.
+func TestAskPasswordProfile(t *testing.T) {
+	addr, _, _ := selfSignedServer(t)
+	p := socksProfile(t, addr)
+	p.Password, p.AskPassword = "", true
+	m := NewManager()
+	m.Logf = t.Logf
+	t.Cleanup(m.Close)
+	m.Apply(&config.Config{Profiles: []config.Profile{p}})
+	if !m.Status()[0].AskPassword {
+		t.Error("Status does not say the profile asks for its password")
+	}
+	if err := m.Connect("x", ""); !errors.Is(err, ErrPasswordRequired) {
+		t.Fatalf("Connect without a password = %v, want ErrPasswordRequired", err)
+	}
+	if err := m.Connect("x", "typed"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := m.get("x")
+	if got := r.password(); got != "typed" {
+		t.Errorf("password() = %q, want the typed one", got)
+	}
+	waitState(t, m, "x", StateFailed) // the self-signed certificate stops it
+	if got := r.password(); got != "" {
+		t.Errorf("password kept after the profile stopped: %q", got)
 	}
 }

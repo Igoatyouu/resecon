@@ -133,3 +133,19 @@ func TestRedactAndKeepPasswords(t *testing.T) {
 		t.Errorf("new password replaced: %+v", n)
 	}
 }
+
+// A profile that asks for its password at each connection never saves one, and cannot connect
+// automatically (nobody would be there to type it).
+func TestAskPassword(t *testing.T) {
+	p := Profile{Name: "a", Server: "vpn.example.com", Hub: "VPN", User: "u", Password: "p", PasswordSet: true, AskPassword: true}
+	if err := p.Normalize(); err != nil {
+		t.Fatal(err)
+	}
+	if p.Password != "" || p.PasswordSet {
+		t.Errorf("password kept: %q, set %v", p.Password, p.PasswordSet)
+	}
+	p.AutoConnect = true
+	if err := p.Normalize(); err == nil {
+		t.Error("ask_password with auto_connect was accepted")
+	}
+}
