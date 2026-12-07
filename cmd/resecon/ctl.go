@@ -67,6 +67,9 @@ func printDetail(s engine.Status) {
 		row("detail.certCheck", i18n.T(k))
 	}
 	row("detail.error", s.Error)
+	for _, w := range s.Warnings {
+		row("detail.warning", w)
+	}
 	if s.Cert != nil {
 		row("detail.refusedCert", transport.FormatFingerprint(s.Cert.SHA256))
 	}

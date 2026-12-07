@@ -226,7 +226,7 @@ func (g *gui) traySignature() string {
 	}
 	if g.daemonErr == nil {
 		for _, s := range g.status {
-			fmt.Fprintf(&b, "%s/%s/%s/%s/%s/%v/%s;", s.Name, s.State, s.Mode, s.Address, s.Socks, s.Forwards, s.Error)
+			fmt.Fprintf(&b, "%s/%s/%s/%s/%s/%v/%s/%v;", s.Name, s.State, s.Mode, s.Address, s.Socks, s.Forwards, s.Error, s.Warnings)
 		}
 	}
 	return b.String()
@@ -355,6 +355,9 @@ func (g *gui) profileMenu(s engine.Status) *fyne.Menu {
 	}
 	if s.Error != "" {
 		info(i18n.T("tray.error", s.Error))
+	}
+	for _, w := range s.Warnings {
+		info(i18n.T("tray.warning", w))
 	}
 	items = append(items, fyne.NewMenuItemSeparator())
 	name := s.Name

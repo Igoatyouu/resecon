@@ -2,6 +2,7 @@
 package nic
 
 import (
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -36,6 +37,20 @@ type Settings struct {
 
 // Undo は Apply した設定を元に戻す。
 type Undo func()
+
+// dnsFailure says what a failure to set the VPN's DNS servers means. With default_gateway, every
+// lookup must go through the VPN: the connection fails rather than send them to the usual DNS
+// servers. Otherwise only the lookups of the VPN's domains are concerned: they go to the usual DNS
+// servers, and the connection reports it as a warning.
+func dnsFailure(s Settings, err error) (warning string, fatal error) {
+	if s.DefaultGateway {
+		return "", fmt.Errorf("dns: %w (default_gateway: the connection stops rather than leave DNS lookups outside the VPN)", err)
+	}
+	if len(s.DNSDomains) == 0 {
+		return fmt.Sprintf("DNS of the VPN not set (%v): names are resolved by the usual DNS servers", err), nil
+	}
+	return fmt.Sprintf("DNS of the VPN not set (%v): names in %s are resolved by the usual DNS servers", err, strings.Join(s.DNSDomains, ", ")), nil
+}
 
 var invalidChars = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
 

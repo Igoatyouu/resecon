@@ -26,27 +26,30 @@ const (
 
 // Status はプロファイルの状態 (API でそのまま返す)。
 type Status struct {
-	Name        string    `json:"name"`
-	Mode        string    `json:"mode"`
-	Server      string    `json:"server"`
-	Hub         string    `json:"hub"`
-	User        string    `json:"user"`
-	State       State     `json:"state"`
-	Error       string    `json:"error,omitempty"`
-	Since       time.Time `json:"since"`
-	Session     string    `json:"session,omitempty"`
-	ServerInfo  string    `json:"server_info,omitempty"` // サーバ製品名・ビルド
-	Interface   string    `json:"interface,omitempty"`   // NIC モードの仮想 NIC 名
-	BytesIn     uint64    `json:"bytes_in,omitempty"`
-	BytesOut    uint64    `json:"bytes_out,omitempty"`
-	PacketsIn   uint64    `json:"packets_in,omitempty"`
-	PacketsOut  uint64    `json:"packets_out,omitempty"`
-	Address     string    `json:"address,omitempty"`
-	Gateway     string    `json:"gateway,omitempty"`
-	DNS         []string  `json:"dns,omitempty"`
-	Socks       string    `json:"socks,omitempty"`
-	Forwards    []string  `json:"forwards,omitempty"`
-	AutoConnect bool      `json:"auto_connect"`
+	Name       string    `json:"name"`
+	Mode       string    `json:"mode"`
+	Server     string    `json:"server"`
+	Hub        string    `json:"hub"`
+	User       string    `json:"user"`
+	State      State     `json:"state"`
+	Error      string    `json:"error,omitempty"`
+	Since      time.Time `json:"since"`
+	Session    string    `json:"session,omitempty"`
+	ServerInfo string    `json:"server_info,omitempty"` // サーバ製品名・ビルド
+	Interface  string    `json:"interface,omitempty"`   // NIC モードの仮想 NIC 名
+	BytesIn    uint64    `json:"bytes_in,omitempty"`
+	BytesOut   uint64    `json:"bytes_out,omitempty"`
+	PacketsIn  uint64    `json:"packets_in,omitempty"`
+	PacketsOut uint64    `json:"packets_out,omitempty"`
+	Address    string    `json:"address,omitempty"`
+	Gateway    string    `json:"gateway,omitempty"`
+	DNS        []string  `json:"dns,omitempty"`
+	// Warnings: what the connection lacks without being unsafe, such as the VPN's DNS servers when
+	// they could not be set outside default_gateway.
+	Warnings    []string `json:"warnings,omitempty"`
+	Socks       string   `json:"socks,omitempty"`
+	Forwards    []string `json:"forwards,omitempty"`
+	AutoConnect bool     `json:"auto_connect"`
 	// CertCheck is how the server certificate is checked (config.CertCheckSystem, Pinned or Off).
 	CertCheck string `json:"cert_check,omitempty"`
 	// PasswordSaved: the profile has a saved password (trusting a new certificate then needs it).

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -104,7 +105,10 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 			r.logf("ignored DNS domain pushed by the hub: %q (not a host name, or a public suffix)", d)
 		}
 	}
-	undo, err := nic.Apply(dev, settings, r.logf)
+	if err := fullTunnelDNSProblem(p, settings); err != nil {
+		return err
+	}
+	undo, warnings, err := nic.Apply(dev, settings, r.logf)
 	if err != nil {
 		return err
 	}
@@ -112,7 +116,7 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 
 	r.dialer.Store(&dialerBox{&net.Dialer{}})
 	defer r.dialer.Store(nil)
-	r.connected(sess, dev.Name(), lease.IP.String(), addrString(lease.Router), addrStrings(lease.DNS))
+	r.connected(sess, dev.Name(), lease.IP.String(), addrString(lease.Router), addrStrings(lease.DNS), warnings)
 	r.logf("nic %s: %s gw %s routes %v dhcp routes %v dns %v %v default_gateway=%v", dev.Name(), lease.IP, lease.Router, settings.Routes, settings.PushedRoutes, settings.DNS, settings.DNSDomains, settings.DefaultGateway)
 
 	for {
@@ -185,6 +189,16 @@ func addrString(a netip.Addr) string {
 		return ""
 	}
 	return a.String()
+}
+
+// fullTunnelDNSProblem: with default_gateway and dns, every lookup must go to the VPN's DNS servers.
+// If the hub gave none (and nic.static sets none), they would go to the usual DNS servers, outside
+// the tunnel: the connection fails instead.
+func fullTunnelDNSProblem(p config.Profile, s nic.Settings) error {
+	if p.NIC.DefaultGateway && p.NIC.DNS && len(s.DNS) == 0 {
+		return errors.New("default_gateway with dns: the hub gave no DNS server, so DNS lookups would leave the VPN; set nic.static.dns, or turn dns off")
+	}
+	return nil
 }
 
 func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr, host hostNetworks) nic.Settings {

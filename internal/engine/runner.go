@@ -60,6 +60,7 @@ func (r *runner) getStatus() Status {
 	s := r.status
 	s.DNS = append([]string(nil), s.DNS...)
 	s.Forwards = append([]string(nil), s.Forwards...)
+	s.Warnings = append([]string(nil), s.Warnings...)
 	if s.Cert != nil {
 		c := *s.Cert
 		s.Cert = &c
@@ -91,6 +92,7 @@ func (r *runner) setState(st State, err error) {
 		}
 		if st != StateConnected {
 			s.Session, s.Address, s.Gateway, s.DNS, s.ServerInfo, s.Interface = "", "", "", nil, "", ""
+			s.Warnings = nil
 		}
 	})
 }
@@ -295,10 +297,12 @@ func transportOptions(p config.Profile) transport.Options {
 }
 
 // connected は接続完了をステータスに反映する。
-func (r *runner) connected(sess *proto.Session, iface, addr, gw string, dns []string) {
+// warnings is what the connection lacks without being unsafe (see nic.Apply).
+func (r *runner) connected(sess *proto.Session, iface, addr, gw string, dns, warnings []string) {
 	r.update(func(s *Status) {
 		s.State, s.Error = StateConnected, ""
 		s.Session, s.Interface, s.Address, s.Gateway, s.DNS = sess.Welcome.SessionName, iface, addr, gw, dns
+		s.Warnings = warnings
 	})
 }
 

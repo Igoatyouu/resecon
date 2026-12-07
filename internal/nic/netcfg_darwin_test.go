@@ -112,6 +112,43 @@ func TestDefaultGatewayBlocksIPv6(t *testing.T) {
 	}
 }
 
+// If IPv6 cannot be blocked, it would go around the tunnel while resecon shows "connected": the
+// connection fails instead.
+func TestDefaultGatewayFailsWhenIPv6CannotBeBlocked(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail func(cmd string) error
+		want string
+	}{
+		{"route error", func(cmd string) error {
+			if strings.Contains(cmd, "-inet6") && strings.Contains(cmd, " add ") {
+				return errors.New("route -n add: exit status 1: route: writing to routing socket: Network is unreachable")
+			}
+			return nil
+		}, "cannot block IPv6"},
+		{"another VPN", func(cmd string) error {
+			if strings.Contains(cmd, " add -inet6 -net 8000::/1 ") {
+				return errors.New("route -n add: exit status 1: route: writing to routing socket: File exists")
+			}
+			return nil
+		}, "another VPN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmds := fakeRoute(t)
+			routeCmd = func(args ...string) error {
+				cmd := strings.Join(args, " ")
+				*cmds = append(*cmds, cmd)
+				return tc.fail(" " + cmd + " ")
+			}
+			rt, _ := newRoutes(t)
+			err := rt.takeDefault("utun9")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("takeDefault = %v, want an error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // The routes that keep the VPN server on the normal connection and the IPv6 block do not go away
 // with the utun: a daemon killed while connected must not leave them. They are recorded, and the
 // next daemon start removes them.

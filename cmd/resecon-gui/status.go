@@ -100,6 +100,9 @@ func detailRows(s engine.Status) [][2]string {
 		add("detail.certCheck", i18n.T(k))
 	}
 	add("detail.error", s.Error)
+	for _, w := range s.Warnings {
+		add("detail.warning", w)
+	}
 	if s.Cert != nil {
 		add("detail.refusedCert", transport.FormatFingerprint(s.Cert.SHA256))
 	}

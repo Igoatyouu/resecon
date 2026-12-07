@@ -7,6 +7,7 @@ import (
 
 	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/l2"
+	"github.com/Igoatyouu/resecon/internal/nic"
 )
 
 func pushedLease() *l2.Lease {
@@ -226,5 +227,22 @@ func TestParseNameservers(t *testing.T) {
 	want := []netip.Addr{netip.MustParseAddr("192.168.1.1"), netip.MustParseAddr("10.0.0.53")}
 	if got := parseNameservers(conf); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseNameservers = %v, want %v", got, want)
+	}
+}
+
+// With default_gateway and dns, a hub that gives no DNS server would leave every lookup outside the
+// VPN: the connection fails.
+func TestFullTunnelNeedsDNSServers(t *testing.T) {
+	p := config.Profile{Mode: config.ModeNIC}
+	p.NIC.DefaultGateway, p.NIC.DNS = true, true
+	if err := fullTunnelDNSProblem(p, nic.Settings{}); err == nil {
+		t.Error("default_gateway with dns and no DNS server was accepted")
+	}
+	if err := fullTunnelDNSProblem(p, nic.Settings{DNS: []netip.Addr{netip.MustParseAddr("10.0.0.53")}}); err != nil {
+		t.Errorf("with a DNS server: %v", err)
+	}
+	p.NIC.DNS = false // the usual DNS servers on purpose
+	if err := fullTunnelDNSProblem(p, nic.Settings{}); err != nil {
+		t.Errorf("without dns: %v", err)
 	}
 }

@@ -33,18 +33,19 @@ func ipNet(p netip.Prefix) *net.IPNet {
 
 // Apply は dev にアドレス・経路・DNS を設定し、元に戻す関数を返す。
 // 途中で失敗した場合はそこまでの設定を戻してからエラーを返す。
-func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
+// warnings lists what could not be set without making the connection unsafe (see dnsFailure).
+func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings []string, _ error) {
 	var undos []func()
 	undo := func() {
 		for i := len(undos) - 1; i >= 0; i-- {
 			undos[i]()
 		}
 	}
-	fail := func(err error) (Undo, error) { undo(); return nil, err }
+	fail := func(err error) (Undo, []string, error) { undo(); return nil, nil, err }
 
 	link, err := netlink.LinkByName(dev.Name())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if s.MTU >= 576 {
 		netlink.LinkSetMTU(link, s.MTU)
@@ -111,7 +112,9 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 				return fail(fmt.Errorf("default_gateway: a route to %s already exists, probably from another VPN that takes all traffic: disconnect it, or turn default_gateway off", p))
 			}
 		}
-		blockIPv6(&undos, logf, keep)
+		if err := blockIPv6(&undos, logf, keep); err != nil {
+			return fail(err)
+		}
 	}
 	for _, p := range s.Routes {
 		r := &netlink.Route{Dst: ipNet(p), LinkIndex: link.Attrs().Index}
@@ -134,31 +137,49 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 
 	if len(s.DNS) > 0 {
 		if err := setDNS(dev.Name(), s.DNS, s.DNSDomains, s.DefaultGateway); err != nil {
-			logf("dns: %v (skipped)", err)
+			warning, fatal := dnsFailure(s, err)
+			if fatal != nil {
+				return fail(fatal)
+			}
+			logf("%s", warning)
+			warnings = append(warnings, warning)
 		} else {
 			undos = append(undos, func() { exec.Command("resolvectl", "revert", dev.Name()).Run() })
 		}
 	}
-	return undo, nil
+	return undo, warnings, nil
 }
 
 // blockIPv6 refuses IPv6 traffic outside the local networks while the VPN is the default gateway:
 // resecon only carries IPv4, so IPv6 would otherwise go around the tunnel. ::/1 and 8000::/1 win
 // over the IPv6 default route; the local networks have more specific routes and keep working.
-// "Unreachable" makes programs fall back to IPv4 at once.
-func blockIPv6(undos *[]func(), logf func(string, ...any), keep func(string)) {
+// "Unreachable" makes programs fall back to IPv4 at once. If the routes cannot be added, IPv6 would
+// go around the tunnel: the connection fails instead, unless this computer has no IPv6 at all.
+func blockIPv6(undos *[]func(), logf func(string, ...any), keep func(string)) error {
 	for _, p := range ipv6Halves {
 		r := unreachable(p)
-		switch err := netlink.RouteAdd(r); {
+		switch err := routeAdd(r); {
+		case ipv6Unavailable(err):
+			logf("IPv6 is not available on this computer (%v): nothing to block", err)
+			return nil
 		case errors.Is(err, unix.EEXIST):
-			logf("IPv6 route %s already exists; leaving it as is", p)
+			return fmt.Errorf("default_gateway: an IPv6 route to %s already exists, probably from another VPN, so IPv6 traffic cannot be blocked: disconnect it, or turn default_gateway off", p)
 		case err != nil:
-			logf("ipv6: add %s: %v (IPv6 traffic is not blocked)", p, err)
-		default:
-			*undos = append(*undos, func() { netlink.RouteDel(r) })
-			keep("inet6 " + p) // it does not go away with the TAP
+			return fmt.Errorf("default_gateway: cannot block IPv6 traffic outside the VPN (add %s: %v): the connection stops rather than let it go around the tunnel", p, err)
 		}
+		*undos = append(*undos, func() { netlink.RouteDel(r) })
+		keep("inet6 " + p) // it does not go away with the TAP
 	}
+	return nil
+}
+
+// routeAdd adds a route (replaced in tests).
+var routeAdd = netlink.RouteAdd
+
+// ipv6Unavailable: the kernel has no IPv6 (booted with ipv6.disable=1, or built without it), so no
+// IPv6 traffic can leave this computer.
+func ipv6Unavailable(err error) bool {
+	return errors.Is(err, unix.EAFNOSUPPORT) || errors.Is(err, unix.EPROTONOSUPPORT)
 }
 
 func unreachable(prefix string) *netlink.Route {

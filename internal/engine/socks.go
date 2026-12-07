@@ -32,7 +32,7 @@ func runSocksMode(ctx context.Context, r *runner, sess *proto.Session) error {
 	defer r.dialer.Store(nil)
 
 	l := n.Lease()
-	r.connected(sess, "", l.IP.String(), addrString(l.Router), addrStrings(l.DNS))
+	r.connected(sess, "", l.IP.String(), addrString(l.Router), addrStrings(l.DNS), nil)
 
 	select {
 	case <-ctx.Done():

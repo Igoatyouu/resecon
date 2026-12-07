@@ -26,10 +26,11 @@ func netmask(bits int) string {
 }
 
 // Apply は utun にアドレス・経路・DNS を設定し、元に戻す関数を返す。
-func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
+// warnings lists what could not be set without making the connection unsafe (see dnsFailure).
+func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings []string, _ error) {
 	u, ok := dev.(*utun)
 	if !ok {
-		return nil, errors.New("unexpected device type")
+		return nil, nil, errors.New("unexpected device type")
 	}
 	var undos []func()
 	undo := func() {
@@ -37,7 +38,7 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 			undos[i]()
 		}
 	}
-	fail := func(err error) (Undo, error) { undo(); return nil, err }
+	fail := func(err error) (Undo, []string, error) { undo(); return nil, nil, err }
 
 	name := u.Name()
 	ip := s.Address.Addr().String()
@@ -94,12 +95,17 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (Undo, error) {
 	if len(s.DNS) > 0 {
 		key := dnsKeyPrefix + name + "/DNS"
 		if err := setDNS(key, s.DNS, s.DNSDomains, s.DefaultGateway); err != nil {
-			logf("dns: %v (skipped)", err)
+			warning, fatal := dnsFailure(s, err)
+			if fatal != nil {
+				return fail(fatal)
+			}
+			logf("%s", warning)
+			warnings = append(warnings, warning)
 		} else {
 			undos = append(undos, func() { scutil("remove " + key + "\n") })
 		}
 	}
-	return undo, nil
+	return undo, warnings, nil
 }
 
 // routeCmd runs route(8) (replaced in tests).
@@ -167,18 +173,18 @@ func (rt routes) takeDefault(ifname string) error {
 		}
 	}
 	// -reject answers "unreachable", so programs fall back to IPv4 at once. Unlike the routes
-	// through the utun, these do not go away with it: they are recorded for CleanupStale
+	// through the utun, these do not go away with it: they are recorded for CleanupStale.
+	// Without them IPv6 would go around the tunnel: the connection fails instead
 	for _, p := range ipv6Halves {
 		err := routeCmd("-n", "add", "-inet6", "-net", p, "::1", "-reject")
 		switch {
 		case err != nil && strings.Contains(err.Error(), "File exists"):
-			rt.logf("IPv6 route %s already exists; leaving it as is", p)
+			return fmt.Errorf("default_gateway: an IPv6 route to %s already exists, probably from another VPN, so IPv6 traffic cannot be blocked: disconnect it, or turn default_gateway off", p)
 		case err != nil:
-			rt.logf("ipv6: %v (IPv6 traffic is not blocked)", err)
-		default:
-			*rt.undos = append(*rt.undos, func() { routeCmd("-n", "delete", "-inet6", "-net", p) })
-			rt.keep("inet6 " + p)
+			return fmt.Errorf("default_gateway: cannot block IPv6 traffic outside the VPN (%v): the connection stops rather than let it go around the tunnel", err)
 		}
+		*rt.undos = append(*rt.undos, func() { routeCmd("-n", "delete", "-inet6", "-net", p) })
+		rt.keep("inet6 " + p)
 	}
 	return nil
 }
