@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -25,12 +26,21 @@ type Options struct {
 	// どちらも指定が無い場合は OS の信頼ストアで検証する。
 	InsecureSkipVerify bool
 	PinSHA256          string
+	// RequirePin refuses any certificate that is not pinned, even one the system trusts and even
+	// with InsecureSkipVerify, with an *UntrustedCertError whose Err is ErrPinRequired: for
+	// credentials sent as they are (RADIUS), which a server that passes the check would receive.
+	RequirePin bool
 
 	Timeout time.Duration // TCP 接続〜TLS ハンドシェイクまで
 
 	// Network is "tcp4" to connect over IPv4 only (to the server, or to the proxy). Empty: "tcp".
 	Network string
+
+	rootCAs *x509.CertPool // tests: in place of the system's trust store
 }
+
+// ErrPinRequired: the certificate is refused because it is not pinned (Options.RequirePin).
+var ErrPinRequired = errors.New("this profile sends its password as is (RADIUS), so the server certificate must be pinned, even one the system trusts")
 
 // ErrProxyAuth はプロキシ認証の失敗。
 var ErrProxyAuth = errors.New("proxy authentication failed")
@@ -70,7 +80,7 @@ func Dial(ctx context.Context, opts Options) (*tls.Conn, error) {
 		}
 	}
 
-	cfg := &tls.Config{ServerName: host}
+	cfg := &tls.Config{ServerName: host, RootCAs: opts.rootCAs}
 	switch pin := NormalizeFingerprint(opts.PinSHA256); {
 	case pin != "":
 		// SoftEther サーバは自己署名証明書が普通なので、ピン留めは独自に検証する
@@ -80,6 +90,15 @@ func Dial(ctx context.Context, opts Options) (*tls.Conn, error) {
 				return &CertMismatchError{Fingerprint: got, Pinned: pin}
 			}
 			return nil
+		}
+	case opts.RequirePin:
+		// The handshake stops here: nothing is sent, and the user sees the fingerprint to pin
+		cfg.InsecureSkipVerify = true
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("the server presented no certificate")
+			}
+			return newUntrustedCert(cs.PeerCertificates[0], ErrPinRequired)
 		}
 	case opts.InsecureSkipVerify:
 		cfg.InsecureSkipVerify = true
@@ -95,6 +114,10 @@ func Dial(ctx context.Context, opts Options) (*tls.Conn, error) {
 		var me *CertMismatchError
 		if errors.As(err, &me) {
 			return nil, me
+		}
+		var ue *UntrustedCertError
+		if errors.As(err, &ue) {
+			return nil, ue
 		}
 		return nil, fmt.Errorf("tls handshake: %w", err)
 	}
@@ -112,18 +135,24 @@ type UntrustedCertError struct {
 }
 
 func newUntrustedCertError(cve *tls.CertificateVerificationError) *UntrustedCertError {
-	c := cve.UnverifiedCertificates[0]
+	return newUntrustedCert(cve.UnverifiedCertificates[0], cve.Err)
+}
+
+func newUntrustedCert(c *x509.Certificate, why error) *UntrustedCertError {
 	sum := sha256.Sum256(c.Raw)
 	return &UntrustedCertError{
 		Fingerprint: hex.EncodeToString(sum[:]),
 		Subject:     c.Subject.String(),
 		Issuer:      c.Issuer.String(),
 		NotAfter:    c.NotAfter,
-		Err:         cve.Err,
+		Err:         why,
 	}
 }
 
 func (e *UntrustedCertError) Error() string {
+	if errors.Is(e.Err, ErrPinRequired) {
+		return fmt.Sprintf("the server certificate is not pinned (SHA-256 %s): %v", FormatFingerprint(e.Fingerprint), e.Err)
+	}
 	return fmt.Sprintf("the server certificate is not trusted (SHA-256 %s): %v", FormatFingerprint(e.Fingerprint), e.Err)
 }
 

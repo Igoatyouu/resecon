@@ -199,7 +199,8 @@ func certProblem(err error) *CertInfo {
 	var me *transport.CertMismatchError
 	switch {
 	case errors.As(err, &ue):
-		return &CertInfo{Problem: CertUntrusted, SHA256: ue.Fingerprint, Subject: ue.Subject, Issuer: ue.Issuer, NotAfter: ue.NotAfter}
+		return &CertInfo{Problem: CertUntrusted, SHA256: ue.Fingerprint, Subject: ue.Subject, Issuer: ue.Issuer, NotAfter: ue.NotAfter,
+			PinRequired: errors.Is(err, transport.ErrPinRequired)}
 	case errors.As(err, &me):
 		return &CertInfo{Problem: CertChanged, SHA256: me.Fingerprint}
 	}
@@ -289,6 +290,8 @@ func transportOptions(p config.Profile) transport.Options {
 		Proxy:              p.ProxyURL(),
 		InsecureSkipVerify: p.Insecure,
 		PinSHA256:          p.CertSHA256,
+		// RADIUS sends the password as is: only to a pinned certificate
+		RequirePin: p.Auth == config.AuthRadius,
 	}
 	if p.Mode == config.ModeNIC && p.NIC.DefaultGateway {
 		o.Network = "tcp4"

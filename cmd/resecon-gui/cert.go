@@ -129,7 +129,11 @@ func (g *gui) showUntrustedCert(s engine.Status) {
 	c := s.Cert
 	details := certDialogText(i18n.T("cert.details", c.Subject, c.Issuer, c.NotAfter.Local().Format(time.DateOnly)))
 	details.Importance = widget.LowImportance
-	content := container.NewVBox(certDialogText(i18n.T("cert.untrustedText", s.Name)), fingerprintLabel(c.SHA256), details)
+	title, text := i18n.T("cert.untrustedTitle"), i18n.T("cert.untrustedText", s.Name)
+	if c.PinRequired {
+		title, text = i18n.T("cert.pinTitle"), i18n.T("cert.pinText", s.Name)
+	}
+	content := container.NewVBox(certDialogText(text), fingerprintLabel(c.SHA256), details)
 	// A saved password is not sent to a certificate it was not saved with (the daemon refuses):
 	// whoever trusts the certificate types the password
 	password := widget.NewPasswordEntry()
@@ -139,7 +143,7 @@ func (g *gui) showUntrustedCert(s engine.Status) {
 		content.Add(password)
 	}
 	name, fp := s.Name, c.SHA256
-	d := dialog.NewCustomConfirm(i18n.T("cert.untrustedTitle"), i18n.T("cert.trust"), i18n.T("btn.cancel"), content, func(ok bool) {
+	d := dialog.NewCustomConfirm(title, i18n.T("cert.trust"), i18n.T("btn.cancel"), content, func(ok bool) {
 		if ok {
 			g.trustCert(name, fp, password.Text)
 		}

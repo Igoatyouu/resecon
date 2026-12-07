@@ -146,3 +146,23 @@ func TestStatusSaysWhetherAPasswordIsSaved(t *testing.T) {
 		t.Errorf("PasswordSaved = %v, %v", st[0].PasswordSaved, st[1].PasswordSaved)
 	}
 }
+
+// A RADIUS profile sends its password as is: even with the certificate check off it stops on the
+// certificate until it is pinned, and the prompt says why.
+func TestRadiusProfileNeedsAPinnedCertificate(t *testing.T) {
+	addr, fp, _ := selfSignedServer(t)
+	p := socksProfile(t, addr)
+	p.Auth, p.Insecure = config.AuthRadius, true
+	if o := transportOptions(p); !o.RequirePin {
+		t.Error("RADIUS profile dials without RequirePin")
+	}
+	m := startProfile(t, p)
+	st := waitState(t, m, "x", StateFailed)
+	if st.Cert == nil || st.Cert.Problem != CertUntrusted || !st.Cert.PinRequired || st.Cert.SHA256 != fp {
+		t.Fatalf("cert = %+v, want untrusted, pin required, %s", st.Cert, fp)
+	}
+	p.Auth = ""
+	if o := transportOptions(p); o.RequirePin {
+		t.Error("password profile dials with RequirePin")
+	}
+}

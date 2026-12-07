@@ -72,6 +72,9 @@ type CertInfo struct {
 	Subject  string    `json:"subject,omitempty"`
 	Issuer   string    `json:"issuer,omitempty"`
 	NotAfter time.Time `json:"not_after,omitzero"`
+	// PinRequired: refused only because it is not pinned, which RADIUS profiles require, perhaps
+	// although the system trusts it (Problem is CertUntrusted).
+	PinRequired bool `json:"pin_required,omitempty"`
 }
 
 // ErrNoProfile は存在しないプロファイル名。

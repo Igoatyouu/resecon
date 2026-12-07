@@ -7,6 +7,7 @@ All notable changes to resecon are listed here. The format follows [Keep a Chang
 ### Security
 
 - `nic` mode with `default_gateway`: if IPv6 cannot be blocked, or the VPN's DNS servers cannot be set, the connection now fails and undoes its routes. Before, resecon logged the error and showed the profile as connected while IPv6 traffic or DNS lookups could leave through the usual network. A computer without IPv6 is not an error. With `dns` on, a hub that gives no DNS server (and no `nic.static.dns`) also stops the connection. An IPv6 route to `::/1` or `8000::/1` that is already there (another VPN) stops it too, like the IPv4 ones.
+- RADIUS profiles (`auth = "radius"`) send their password to the server as it is, inside TLS: they now connect only to a pinned certificate (`cert_sha256`). A certificate the system trusts, or the check turned off (`insecure_skip_verify`), is no longer enough: the first connection stops and shows the fingerprint, to pin with **Trust and Connect** or `resecon trust <profile>`, as for a self-signed certificate. A saved password is asked for again at that point. When the server's certificate is renewed, the connection stops again until the new one is pinned.
 - Without `default_gateway`, VPN DNS servers that cannot be set are shown as a warning in the profile's status (app, menu and `resecon status`), instead of only in the log.
 
 ## [0.5.4] - 2026-12-02

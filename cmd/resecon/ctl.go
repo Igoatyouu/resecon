@@ -143,6 +143,8 @@ func runConnect(args []string) error {
 	}
 	switch {
 	case final.State == engine.StateConnected:
+	case final.Cert != nil && final.Cert.PinRequired:
+		return i18n.Errorf("cli.certPinRequired", final.Name, transport.FormatFingerprint(final.Cert.SHA256), final.Name)
 	case final.Cert != nil && final.Cert.Problem == engine.CertUntrusted:
 		return i18n.Errorf("cli.certUntrusted", final.Name, transport.FormatFingerprint(final.Cert.SHA256), final.Name)
 	case final.Cert != nil:
@@ -191,7 +193,11 @@ func runTrust(args []string) error {
 			return i18n.Errorf("cli.certOther", name, transport.FormatFingerprint(fp))
 		}
 	} else {
-		fmt.Print(i18n.T("cli.certDetails", name, transport.FormatFingerprint(fp), s.Cert.Subject, s.Cert.Issuer, s.Cert.NotAfter.Local().Format(time.DateOnly)))
+		details := "cli.certDetails"
+		if s.Cert.PinRequired {
+			details = "cli.certPinDetails"
+		}
+		fmt.Print(i18n.T(details, name, transport.FormatFingerprint(fp), s.Cert.Subject, s.Cert.Issuer, s.Cert.NotAfter.Local().Format(time.DateOnly)))
 		var answer string
 		fmt.Scanln(&answer)
 		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {

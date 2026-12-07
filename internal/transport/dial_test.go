@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -100,5 +101,43 @@ func TestDialNetworkTCP4(t *testing.T) {
 	}
 	if err := dial(t, Options{Server: addr, Network: "tcp4"}); err == nil || errors.As(err, &ue) {
 		t.Errorf("tcp4 reached an IPv6 address: %v", err)
+	}
+}
+
+// trustedTLSServer is a TLS server whose certificate the client trusts, like one from a public
+// authority: it returns Options that trust it.
+func trustedTLSServer(t *testing.T) (Options, string) {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(srv.Close)
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	sum := sha256.Sum256(srv.Certificate().Raw)
+	return Options{Server: srv.Listener.Addr().String(), rootCAs: roots}, hex.EncodeToString(sum[:])
+}
+
+// RADIUS sends the password as is: its server certificate must be pinned, even one the system
+// trusts and even with the check off. The refusal carries the fingerprint, to be pinned.
+func TestDialRequirePin(t *testing.T) {
+	opts, fp := trustedTLSServer(t)
+	if err := dial(t, opts); err != nil {
+		t.Fatalf("trusted certificate refused without RequirePin: %v", err)
+	}
+	for _, insecure := range []bool{false, true} {
+		o := opts
+		o.RequirePin, o.InsecureSkipVerify = true, insecure
+		err := dial(t, o)
+		var ue *UntrustedCertError
+		if !errors.As(err, &ue) || !errors.Is(err, ErrPinRequired) {
+			t.Fatalf("insecure=%v: err = %v (%T), want *UntrustedCertError with ErrPinRequired", insecure, err, err)
+		}
+		if ue.Fingerprint != fp || ue.Subject == "" {
+			t.Errorf("insecure=%v: certificate %+v, want fingerprint %s", insecure, ue, fp)
+		}
+	}
+	o := opts
+	o.RequirePin, o.PinSHA256 = true, fp
+	if err := dial(t, o); err != nil {
+		t.Fatalf("pinned certificate refused with RequirePin: %v", err)
 	}
 }
