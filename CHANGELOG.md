@@ -2,14 +2,14 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.5] - 2026-12-07
 
 ### Security
 
 - `nic` mode with `default_gateway`: if IPv6 cannot be blocked, or the VPN's DNS servers cannot be set, the connection now fails and undoes its routes. Before, resecon logged the error and showed the profile as connected while IPv6 traffic or DNS lookups could leave through the usual network. A computer without IPv6 is not an error. With `dns` on, a hub that gives no DNS server (and no `nic.static.dns`) also stops the connection. An IPv6 route to `::/1` or `8000::/1` that is already there (another VPN) stops it too, like the IPv4 ones.
 - RADIUS profiles (`auth = "radius"`) send their password to the server as it is, inside TLS: they now connect only to a pinned certificate (`cert_sha256`). A certificate the system trusts, or the check turned off (`insecure_skip_verify`), is no longer enough: the first connection stops and shows the fingerprint, to pin with **Trust and Connect** or `resecon trust <profile>`, as for a self-signed certificate. A saved password is asked for again at that point. When the server's certificate is renewed, the connection stops again until the new one is pinned.
 - New profile setting **Ask for the password at each connection** (`ask_password = true`): the password is not saved in the config file; the app and `resecon connect` ask for it, and the daemon keeps it in memory until the profile is disconnected. A password the server refuses is not tried again. Such a profile cannot connect automatically. For RADIUS accounts, whose password is often the company account's.
-- The config file no longer holds the VPN password of profiles that use the SoftEther password authentication, only `password_hash`: the hash the SoftEther login is computed from (`SHA0(password + USER)`, as the official client saves it). It still lets anyone who reads it connect to that VPN, but no longer gives the password, which may be used elsewhere. The SOCKS5 password is saved as a PBKDF2-SHA256 hash. The daemon converts the passwords of an existing file when it starts or reloads it (the file is rewritten, without its comments). RADIUS and HTTP proxy passwords stay in the file as they are, since they are sent as they are; for RADIUS, see **Ask for the password at each connection**.
+- The config file no longer holds the VPN password of profiles that use the SoftEther password authentication, only `password_hash`: the hash the SoftEther login is computed from (`SHA0(password + USER)`, as the official client saves it). It still lets anyone who reads it connect to that VPN, but no longer gives the password, which may be used elsewhere. The SOCKS5 password is saved as a PBKDF2-SHA256 hash. The daemon converts the passwords of an existing file when it starts or reloads it (the file is rewritten, without its comments). Earlier versions cannot read `password_hash`: to go back to one later, keep a copy of the config file from before the update. RADIUS and HTTP proxy passwords stay in the file as they are, since they are sent as they are; for RADIUS, see **Ask for the password at each connection**.
 - Without `default_gateway`, VPN DNS servers that cannot be set are shown as a warning in the profile's status (app, menu and `resecon status`), instead of only in the log.
 
 ### Changed
@@ -109,6 +109,7 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.5.5]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.5
 [0.5.4]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.4
 [0.5.3]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.3
 [0.5.2]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.2
