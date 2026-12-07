@@ -92,7 +92,9 @@ commands:
 # server = "vpn.example.com:443"
 # hub = "VPN"
 # user = "alice"
-# password = "secret"
+# password = "secret"         # replaced by password_hash when the daemon loads the file
+# ask_password = false        # true: not saved, asked at each connection
+# auth = ""                   # "radius": needs a pinned certificate (cert_sha256)
 # mode = "nic"                # "nic" (virtual NIC, needs root) or "socks"
 # auto_connect = true
 # cert_sha256 = ""            # SHA-256 of the server certificate (pin a self-signed cert)

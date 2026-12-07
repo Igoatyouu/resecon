@@ -42,7 +42,9 @@ resecon connect office
 
 Waits up to 60 seconds for the connection. If it fails, the error is printed and the daemon keeps retrying in the background; run `resecon disconnect office` to stop it.
 
-If the server's certificate is not trusted (self-signed, and not pinned yet) or is not the pinned one, the connection stops before anything is sent, and the error shows the certificate's SHA-256. See [trust](#trust).
+If the server's certificate is not trusted (self-signed, and not pinned yet) or is not the pinned one, the connection stops before anything is sent, and the error shows the certificate's SHA-256. A RADIUS profile also stops on a certificate the system trusts, until it is pinned. See [trust](#trust).
+
+For a profile that does not save its password (`ask_password`), `connect` asks for it first. Without a terminal, it reads it from the first line of standard input.
 
 Alias: `up`.
 

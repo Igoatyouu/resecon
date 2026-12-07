@@ -169,8 +169,8 @@ func hashSavedPasswords(path string, c *config.Config) {
 }
 
 // tightenConfigMode makes the config file readable by its owner only, as resecon creates it: it
-// holds RADIUS and proxy passwords in clear, and the hashes of the others, and a file rewritten by hand (sudo vim, a copy) may come back readable
-// by everyone.
+// holds RADIUS and proxy passwords in clear and the hashes of the others, and a file rewritten by
+// hand (sudo vim, a copy) may come back readable by everyone.
 func tightenConfigMode(path string) {
 	fi, err := os.Stat(path)
 	if err != nil || fi.Mode().Perm()&0o077 == 0 {

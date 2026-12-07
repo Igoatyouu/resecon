@@ -11,14 +11,42 @@ The daemon makes the VPN connections. The app and the `resecon` command only sen
 
 ## System or user daemon
 
+Install only one of them.
+
+**1. System daemon (recommended).**
+
+```sh
+sudo resecon service install
+```
+
+It runs as root, like the service of the official SoftEther client (which also installs a network driver in the kernel; resecon does not). It gives the computer a virtual network card with the VPN's routes and DNS (`nic` mode), so every program reaches the machines and sites behind the VPN without any setting: SSH by IP address or by name, browsers, `curl`, `git`, `ping`, mounted shares. `socks` profiles work too.
+
+**2. User daemon, if you do not want a daemon running as root.**
+
+```sh
+resecon service install --user
+```
+
+It runs as you, needs no administrator rights, and never changes the computer's routes or DNS. But only `socks` mode works: **nothing goes through the VPN until you configure each program by hand** to use the SOCKS5 proxy of the profile (`127.0.0.1:1080` by default). Names are resolved on the VPN side, so internal names work once a program uses the proxy.
+
+| Program | Setting, once |
+|---|---|
+| SSH | In `~/.ssh/config`, for the hosts behind the VPN:<br>`Host *.corp.example 10.20.*`<br>`    ProxyCommand nc -X 5 -x 127.0.0.1:1080 %h %p` |
+| Firefox | **Settings** → **Network Settings** → **Manual proxy configuration**: SOCKS host `127.0.0.1`, port `1080`, **SOCKS v5**, and tick **Proxy DNS when using SOCKS v5**. To send only internal sites through the VPN, use a PAC file or an extension such as FoxyProxy |
+| `curl` | `curl -x socks5h://127.0.0.1:1080 https://intranet.corp.example/`, or `export ALL_PROXY=socks5h://127.0.0.1:1080` |
+| `git` over HTTPS | `git config --global http.https://git.corp.example/.proxy socks5h://127.0.0.1:1080` |
+| A program without SOCKS5 support (database client, RDP) | A [port forward](configuration.md#port-forwarding) per service |
+| `ping`, `traceroute`, mounted shares (SMB, NFS) | Not possible: they do not go through the VPN |
+
+The user daemon's config file is in your home folder: every program running as you can read it (see [Files](#files)).
+
 | | System daemon | User daemon |
 |---|---|---|
 | Install | `sudo resecon service install` | `resecon service install --user` |
 | Runs as | root | you |
 | Modes | `nic` and `socks` | `socks` only |
-| Use it when | Normal case | You have no admin rights, or only need a SOCKS5 proxy |
-
-Install only one of them. `service install` registers a launchd job on macOS and a systemd unit on Linux.
+| Programs reach the VPN | All, with no setting | Only those configured to use the SOCKS5 proxy |
+| Use it when | Normal case | You do not want a root daemon, or have no admin rights, and use only a few programs through the VPN | `service install` registers a launchd job on macOS and a systemd unit on Linux.
 
 ## macOS: the daemon runs on demand
 

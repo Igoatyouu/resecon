@@ -11,6 +11,7 @@ resecon keeps its profiles in one [TOML](https://toml.io) file. The app edits it
 - [DNS](#dns)
 - [SOCKS5 proxy](#socks5-proxy)
 - [Port forwarding](#port-forwarding)
+- [Saved passwords](#saved-passwords)
 - [Server certificate](#server-certificate)
 - [Reaching the server through an HTTP proxy](#reaching-the-server-through-an-http-proxy)
 - [Control socket](#control-socket)
@@ -22,7 +23,7 @@ resecon keeps its profiles in one [TOML](https://toml.io) file. The app edits it
 | System daemon (the usual one) | `/etc/resecon/config.toml` | `/etc/resecon/config.toml` |
 | User daemon (`service install --user`) | `~/Library/Application Support/resecon/config.toml` | `~/.config/resecon/config.toml` |
 
-`resecon service install` creates the file with commented examples if it does not exist. It is readable by its owner only (mode `0600`) because it holds passwords in clear text.
+`resecon service install` creates the file with commented examples if it does not exist. It is readable by its owner only (mode `0600`) because it holds credentials: the RADIUS and HTTP proxy passwords as they are, and the hashes of the other passwords (see [Saved passwords](#saved-passwords)).
 
 After editing the file by hand, apply it:
 
@@ -61,8 +62,8 @@ name = "lab"
 server = "lab.example.com"
 hub = "LAB"
 user = "alice"
-password = "secret"
-auth = "radius"
+ask_password = true          # not saved: asked at each connection
+auth = "radius"              # needs a pinned certificate: cert_sha256 is set at the first connection
 mode = "socks"
 proxy = "http://proxy.example.com:8080"
 
@@ -80,10 +81,12 @@ Each `[[profile]]` block is one VPN connection. Profiles are shown in the order 
 | `server` | required | `host:port` of the VPN server. The port defaults to `443`. The host is an IP address or a host name of letters, digits, `-`, `_` and `.`, in ASCII (an internationalized name in its `xn--` form) |
 | `hub` | required | Virtual hub name |
 | `user` | required | User name |
-| `password` | empty | Password. Empty means anonymous authentication |
-| `auth` | empty | `"radius"` for RADIUS or NT domain accounts. The password is then sent as is inside the TLS connection, which is what the SoftEther server needs for those accounts |
+| `password` | empty | Password. Empty means anonymous authentication. Except with `auth = "radius"`, the daemon replaces it with `password_hash` when it saves or loads the file. See [Saved passwords](#saved-passwords) |
+| `password_hash` | empty | Written by the daemon in place of `password`. Do not set it by hand |
+| `ask_password` | `false` | Do not save the password: the app and `resecon connect` ask for it at each connection. Not with `auto_connect`. See [Saved passwords](#saved-passwords) |
+| `auth` | empty | `"radius"` for RADIUS or NT domain accounts. The password is then sent as is inside the TLS connection, which is what the SoftEther server needs for those accounts, so the server certificate must be pinned. See [Server certificate](#server-certificate) |
 | `mode` | `"socks"` | `"nic"` (virtual network interface, system daemon only) or `"socks"` (local SOCKS5 proxy) |
-| `auto_connect` | `false` | Connect when the daemon starts |
+| `auto_connect` | `false` | Connect when the daemon starts. Not with `ask_password` |
 | `cert_sha256` | empty | SHA-256 of the server certificate, to pin a self-signed certificate. Filled in when you trust the certificate at the first connection. See [Server certificate](#server-certificate) |
 | `insecure_skip_verify` | `false` | Do not verify the server certificate. Anyone on the network could then impersonate the server: for tests only |
 | `proxy` | empty | HTTP proxy to reach the server: `http://host:port` or `http://user:password@host:port`. See [HTTP proxy](#reaching-the-server-through-an-http-proxy) |
@@ -136,6 +139,8 @@ default_gateway = false
 
 With `default_gateway`, resecon also blocks IPv6 traffic outside your local networks, and reaches the VPN server over IPv4 (so a server, or proxy, reachable only over IPv6 cannot be used with `default_gateway`). resecon carries only IPv4: without the block, programs would reach IPv6 sites outside the VPN. If another VPN already sends all traffic through itself, the connection fails with a message instead of taking its routes over: disconnect it first, or turn `default_gateway` off.
 
+With `default_gateway`, the connection also fails, and undoes what it set, if IPv6 cannot be blocked or the VPN's DNS servers cannot be set (with `dns`, also if the hub gives no DNS server and `static.dns` sets none): the profile is never shown as connected while IPv6 traffic or DNS lookups could leave through your usual network. A computer without IPv6 at all is not an error.
+
 Everything resecon adds is removed when the profile disconnects, and cleaned up at the next start if the daemon was killed. A route that already existed, from another VPN or your local network, is left as it is: resecon neither changes nor removes it.
 
 ## DNS
@@ -155,6 +160,8 @@ dns_domains = ["corp.example", "lab.corp.example"]
 ```
 
 Domains must be plain host names. resecon configures DNS through `scutil` on macOS and `resolvectl` (systemd-resolved) on Linux.
+
+If the DNS servers cannot be set (no `resolvectl` on Linux, for example), names under those domains are resolved by your usual DNS servers. Without `default_gateway`, the profile connects anyway and shows a **Warning** in its status (in the app, the menu and `resecon status`); with `default_gateway`, the connection fails (see [Routes](#routes-and-the-default-gateway)).
 
 A domain pushed by the hub sends every lookup under it to the hub's DNS servers, even when `dns` is off: so a pushed domain is used only if it is a plain host name and not a public suffix, under which anyone can register names. Names outside the public DNS (`corp`, `lan`, `internal`, `home.arpa`) are fine. Ignored domains are listed in the log.
 
@@ -176,7 +183,7 @@ Names are resolved on the VPN side, so `socks5h://` works: for example `curl -x 
 
 `listen` must be on this computer (`127.0.0.1`, `::1` or `localhost`). Otherwise anyone on your network could use the proxy to reach the VPN, so another address needs `allow_remote = true` together with a user name and password. A profile that does not follow this fails to connect with a message.
 
-On this computer, every program and every user account can use a proxy without a user name: on a computer shared with other people, set `username` and `password`.
+On this computer, every program and every user account can use a proxy without a user name: on a computer shared with other people, set `username` and `password`. The daemon saves that password as a hash (`password_hash`, PBKDF2-SHA256).
 
 ## Port forwarding
 
@@ -200,6 +207,29 @@ In `socks` mode the target is always reached through the VPN. In `nic` mode it i
 
 `listen` takes a port number (`0` lets the system choose), not a service name such as `http`. Ports below 1024 (for SOCKS5 too) can only be set in the config file, by an administrator: the daemon runs as root and could otherwise take the port of a service of this computer. The app keeps such a port once it is in the file.
 
+## Saved passwords
+
+The daemon never sends a saved password back, to the app or to `resecon` commands.
+
+| Password | What the config file holds |
+|---|---|
+| VPN, SoftEther password authentication | `password_hash`: the hash the login is computed from, `SHA0(password + USER)` in hex, as the official client saves it. It is all the login needs, so whoever reads the file can still connect to that VPN as you, but not learn the password, which you may use elsewhere |
+| VPN, `auth = "radius"` | `password` as it is: the server needs the password itself |
+| SOCKS5 (`[profile.socks]`) | `password_hash`: PBKDF2-SHA256 with a random salt |
+| HTTP proxy | The password as it is, in `proxy`: it is sent to the proxy as it is |
+
+The daemon converts the passwords of a file written by an older version, or by hand, when it starts or reloads it, and rewrites the file. Like any change saved by the daemon, this drops the file's comments.
+
+The hash is computed with the user name: changing `user` asks for the password again.
+
+To keep a password out of the file entirely, for a RADIUS account whose password is your company account's for example, tick **Ask for the password at each connection** in the app, or set:
+
+```toml
+ask_password = true
+```
+
+The app and `resecon connect` then ask for it at each connection. The daemon keeps it in memory until the profile is disconnected, also across reconnections; a password the server refuses is not tried again. Such a profile cannot connect automatically (`auto_connect`).
+
 ## Server certificate
 
 resecon checks the server certificate before it sends anything, your credentials included:
@@ -210,7 +240,11 @@ resecon checks the server certificate before it sends anything, your credentials
 
 With a fingerprint you were given beforehand, `resecon trust <profile> <sha256>` checks that the server presented that one before trusting it.
 
-`insecure_skip_verify = true` turns the check off. Anyone between you and the server could then pretend to be it: read your traffic, connect to the VPN as you, and with `auth = "radius"` read your password. Use it for tests only. The app asks before turning the check off, and offers to turn it back on for profiles that have it off.
+Comparing the fingerprint is the step that matters: if someone was between you and the server at that moment, the fingerprint shown is theirs, and trusting it lets them receive what the profile sends. After that, only that certificate is accepted.
+
+**RADIUS profiles** (`auth = "radius"`) send the password as it is, inside TLS: a server that passes the check would receive it. So they connect only to a pinned certificate. A certificate the system trusts (rule 2), or the check turned off, is not enough: the first connection stops on it as in rule 3, with a text that says why, and you pin it the same way. When the server's certificate is renewed, the connection stops again until the new one is pinned.
+
+`insecure_skip_verify = true` turns the check off. Anyone between you and the server could then pretend to be it: read your traffic and connect to the VPN as you. It has no effect on RADIUS profiles, which need a pinned certificate. Use it for tests only. The app asks before turning the check off, and offers to turn it back on for profiles that have it off.
 
 To get the fingerprint ahead of time (to give it to your users, or to put it in profiles you distribute):
 

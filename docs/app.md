@@ -60,7 +60,7 @@ On Linux, use Ctrl instead of Cmd.
 ## Creating and editing profiles
 
 1. Click **New**, or select a profile and click **Properties**.
-2. Fill in the server (`host:port`), the virtual hub, the user name and the password. Leave the password empty for anonymous authentication. Tick **RADIUS / NT domain authentication** for those accounts.
+2. Fill in the server (`host:port`), the virtual hub, the user name and the password. Leave the password empty for anonymous authentication. Tick **RADIUS / NT domain authentication** for those accounts. Tick **Ask for the password at each connection (not saved)** to keep the password out of the config file: the app then asks for it each time you connect, and the profile cannot connect automatically. See [Saved passwords](configuration.md#saved-passwords).
 3. Choose the mode and the address source (**DHCP** or **Static**). Only the fields that apply are shown.
 4. Click **Save**. The daemon writes the [config file](configuration.md) and applies the change at once.
 
@@ -69,6 +69,8 @@ When you edit an existing profile, leaving the password empty keeps the saved on
 ### Server certificate
 
 New profiles check the server certificate. The first time you connect to a server with a self-signed certificate (usual with SoftEther), the connection stops before anything is sent, and **Unknown Server Certificate** shows its SHA-256 fingerprint. Compare it with the one the server's administrator gave you, then click **Trust and Connect**: the fingerprint is saved in **Certificate** and checked at every connection. If the profile has a saved password, the dialog asks for it: a saved password is never sent to a certificate it was not saved with, so that no other program can trust a certificate in your place and receive it.
+
+A RADIUS profile sends its password as it is, so it connects only to a pinned certificate, even one your Mac trusts: the first connection shows **Pin the Server Certificate**, with the fingerprint to compare in the same way. It shows again if the server's certificate is renewed.
 
 If a server later presents another certificate, **Server Certificate Changed** says so and nothing connects: someone may be impersonating the server. Ask its administrator before you change the fingerprint in **Certificate**.
 

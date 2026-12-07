@@ -12,6 +12,10 @@ All notable changes to resecon are listed here. The format follows [Keep a Chang
 - The config file no longer holds the VPN password of profiles that use the SoftEther password authentication, only `password_hash`: the hash the SoftEther login is computed from (`SHA0(password + USER)`, as the official client saves it). It still lets anyone who reads it connect to that VPN, but no longer gives the password, which may be used elsewhere. The SOCKS5 password is saved as a PBKDF2-SHA256 hash. The daemon converts the passwords of an existing file when it starts or reloads it (the file is rewritten, without its comments). RADIUS and HTTP proxy passwords stay in the file as they are, since they are sent as they are; for RADIUS, see **Ask for the password at each connection**.
 - Without `default_gateway`, VPN DNS servers that cannot be set are shown as a warning in the profile's status (app, menu and `resecon status`), instead of only in the log.
 
+### Changed
+
+- The Homebrew cask, the formula and the README present the two daemons: the system daemon first (every program reaches the VPN with no setting), then the user daemon for those who do not want a daemon running as root, which offers only a SOCKS5 proxy that each program must be configured to use. [Daemon](docs/daemon.md#system-or-user-daemon) shows how to set up SSH, Firefox, curl and git for it.
+
 ## [0.5.4] - 2026-12-02
 
 ### Security

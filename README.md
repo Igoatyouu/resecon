@@ -36,7 +36,7 @@ brew install --cask resecon
 sudo "$(brew --prefix)/bin/resecon" service install
 ```
 
-The last command registers the VPN daemon and asks for your password. `brew trust` is needed once: Homebrew does not load third-party taps you have not approved.
+The last command registers the VPN daemon and asks for your password. It registers the system daemon, which runs as root so that every program reaches the VPN with no setting. If you do not want a daemon running as root, `resecon service install --user` registers a user daemon instead: SOCKS5 proxy only, and each program that must reach the VPN (SSH, Firefox, curl...) has to be configured by hand. See [System or user daemon](docs/daemon.md#system-or-user-daemon). `brew trust` is needed once: Homebrew does not load third-party taps you have not approved.
 
 #### From the release
 
@@ -53,6 +53,8 @@ The last command registers the VPN daemon and asks for your password. `brew trus
    ```sh
    sudo /Applications/resecon.app/Contents/MacOS/resecon service install
    ```
+
+   It registers the system daemon, which runs as root so that every program reaches the VPN with no setting. If you do not want a daemon running as root, `resecon service install --user` registers a user daemon instead: SOCKS5 proxy only, and each program that must reach the VPN (SSH, Firefox, curl...) has to be configured by hand. See [System or user daemon](docs/daemon.md#system-or-user-daemon).
 
 5. Optional: to type `resecon` in a terminal, link the command into your `PATH`:
 
@@ -90,6 +92,8 @@ sudo "$(brew --prefix)/bin/resecon" service install
    ```sh
    sudo resecon service install
    ```
+
+   It registers the system daemon, which runs as root so that every program reaches the VPN with no setting. If you do not want a daemon running as root, `resecon service install --user` registers a user daemon instead: SOCKS5 proxy only, and each program that must reach the VPN (SSH, Firefox, curl...) has to be configured by hand. See [System or user daemon](docs/daemon.md#system-or-user-daemon).
 
 The tray app is not part of the Linux release. [Build it from source](docs/development.md#building) if you want it.
 
