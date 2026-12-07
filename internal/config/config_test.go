@@ -226,3 +226,25 @@ func TestPasswordHashValidation(t *testing.T) {
 		}
 	}
 }
+
+// A password written by hand next to ask_password is never used, and must leave the file.
+func TestAskPasswordDropsAHandWrittenPassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	os.WriteFile(path, []byte("[[profile]]\nname = \"a\"\nserver = \"vpn.example.com\"\nhub = \"VPN\"\nuser = \"u\"\npassword = \"secret\"\nask_password = true\n"), 0o600)
+	c, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, _ := c.HashPasswords(); !changed {
+		t.Fatal("HashPasswords does not ask for the file to be written again")
+	}
+	if err := Save(path, c); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); strings.Contains(string(b), "secret") || strings.Contains(string(b), "password_hash") {
+		t.Errorf("password still in the file:\n%s", b)
+	}
+	if changed, _ := c.HashPasswords(); changed {
+		t.Error("asks to write the file again after it was written")
+	}
+}

@@ -116,7 +116,8 @@ func runConnect(args []string) error {
 	var password string
 	if st, err := cl.Status(c); err == nil {
 		for _, s := range st {
-			if s.Name == args[0] && s.AskPassword && s.State != engine.StateConnected {
+			running := s.State == engine.StateConnected || s.State == engine.StateConnecting || s.State == engine.StateReconnecting
+			if s.Name == args[0] && s.AskPassword && !running { // a running profile already has it
 				if password, err = readSecret(i18n.T("cli.connectPasswordPrompt", args[0])); err != nil || password == "" {
 					return i18n.Errorf("cli.passwordNeeded", args[0])
 				}

@@ -417,3 +417,26 @@ func hashOf(user, password string) string {
 	h := proto.HashPassword(user, password)
 	return hex.EncodeToString(h[:])
 }
+
+// If the file cannot be written, the profiles stay as loaded: hashing the SOCKS5 password again at
+// each reload, with a new salt, would make the profile look changed and reconnect it.
+func TestHashSavedPasswordsKeepsTheConfigWhenTheFileCannotBeWritten(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	os.WriteFile(path, []byte("[[profile]]\nname = \"a\"\nserver = \"vpn.example.com\"\nhub = \"VPN\"\nuser = \"u\"\n\n[profile.socks]\nusername = \"s\"\npassword = \"pw\"\n"), 0o600)
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dir, 0o500)
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	hashSavedPasswords(path, c)
+	if p := c.Profiles[0]; p.Socks.Password != "pw" || p.Socks.PasswordHash != "" {
+		t.Errorf("profile changed although the file was not written: %+v", p.Socks)
+	}
+	os.Chmod(dir, 0o700)
+	hashSavedPasswords(path, c)
+	if p := c.Profiles[0]; p.Socks.Password != "" || p.Socks.PasswordHash == "" {
+		t.Errorf("not hashed once the file can be written: %+v", p.Socks)
+	}
+}

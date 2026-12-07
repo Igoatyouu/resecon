@@ -205,20 +205,38 @@ func TestAskPasswordProfile(t *testing.T) {
 func TestLoginConfig(t *testing.T) {
 	h := proto.HashPassword("u", "secret")
 	p := config.Profile{Hub: "VPN", User: "u", PasswordHash: hex.EncodeToString(h[:])}
-	if l := loginConfig(p, ""); l.AuthType != proto.AuthPassword || !bytes.Equal(l.PasswordHash, h[:]) || l.Password != "" {
+	if l := mustLogin(t, p, ""); l.AuthType != proto.AuthPassword || !bytes.Equal(l.PasswordHash, h[:]) || l.Password != "" {
 		t.Errorf("hash only: %+v", l)
 	}
 	p.PasswordHash = ""
-	if l := loginConfig(p, ""); l.AuthType != proto.AuthAnonymous {
+	if l := mustLogin(t, p, ""); l.AuthType != proto.AuthAnonymous {
 		t.Errorf("no password: %+v", l)
 	}
 	p.Auth = config.AuthRadius
-	if l := loginConfig(p, "ad"); l.AuthType != proto.AuthPlainPassword || l.Password != "ad" {
+	if l := mustLogin(t, p, "ad"); l.AuthType != proto.AuthPlainPassword || l.Password != "ad" {
 		t.Errorf("RADIUS: %+v", l)
 	}
 	p.Auth, p.AskPassword = "", true
-	if l := loginConfig(p, "typed"); l.AuthType != proto.AuthPassword || l.Password != "typed" || l.PasswordHash != nil {
+	if l := mustLogin(t, p, "typed"); l.AuthType != proto.AuthPassword || l.Password != "typed" || l.PasswordHash != nil {
 		t.Errorf("typed: %+v", l)
+	}
+}
+
+func mustLogin(t *testing.T, p config.Profile, password string) proto.LoginConfig {
+	t.Helper()
+	l, err := loginConfig(p, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// A profile that asks for its password never logs in anonymously, even if the password was
+// forgotten (the profile stopped) while a reconnection was starting.
+func TestLoginConfigNeverAnonymousForAskPassword(t *testing.T) {
+	p := config.Profile{Hub: "VPN", User: "u", AskPassword: true}
+	if l, err := loginConfig(p, ""); !errors.Is(err, ErrPasswordRequired) {
+		t.Errorf("loginConfig = %+v, %v; want ErrPasswordRequired", l, err)
 	}
 }
 

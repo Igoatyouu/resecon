@@ -80,6 +80,10 @@ type Profile struct {
 	Socks    Socks     `toml:"socks,omitempty" json:"socks,omitempty"`
 	NIC      NIC       `toml:"nic,omitempty" json:"nic,omitempty"`
 	Forwards []Forward `toml:"forward,omitempty" json:"forward,omitempty"`
+
+	// dropped: Normalize removed a saved password that ask_password forbids, so the file must be
+	// written again without it (see HashPasswords).
+	dropped bool
 }
 
 // Static は DHCP の代わりに使う固定アドレス設定。Address が空なら DHCP。
@@ -181,7 +185,8 @@ func (p Profile) SoftEtherHash() []byte {
 // the VPN password of a profile that does not use RADIUS, and the SOCKS5 password. It reports
 // whether anything changed. Called before the config file is written.
 func (p *Profile) HashPasswords() (bool, error) {
-	changed := false
+	changed := p.dropped
+	p.dropped = false
 	if p.Password != "" && p.Auth != AuthRadius && !p.AskPassword {
 		p.PasswordHash, p.Password = hex.EncodeToString(p.SoftEtherHash()), ""
 		changed = true
@@ -636,6 +641,7 @@ func (p *Profile) Normalize() error {
 		if p.AutoConnect {
 			return i18n.Errorf("cfg.askPasswordAutoConnect")
 		}
+		p.dropped = p.dropped || p.Password != "" || p.PasswordHash != ""
 		p.Password, p.PasswordHash, p.PasswordSet = "", "", false // never saved
 	}
 	if p.PasswordHash != "" {

@@ -23,6 +23,11 @@ const (
 
 var b64 = base64.RawStdEncoding
 
+// derivations limits how many keys are derived at once. Each attempt with a wrong password costs a
+// fraction of a second of CPU: without a limit, anyone who can reach a SOCKS5 port could keep every
+// core of the computer busy by opening connections. Attempts beyond the limit wait their turn.
+var derivations = make(chan struct{}, 2)
+
 // Hash returns "pbkdf2-sha256$<iterations>$<salt>$<key>" for password, with a random salt.
 func Hash(password string) (string, error) {
 	salt := make([]byte, saltSize)
@@ -85,7 +90,9 @@ func (v *Verifier) Verify(password string) bool {
 	if err != nil {
 		return false
 	}
+	derivations <- struct{}{}
 	got, err := pbkdf2.Key(sha256.New, password, salt, iter, len(key))
+	<-derivations
 	if err != nil || subtle.ConstantTimeCompare(got, key) != 1 {
 		return false
 	}

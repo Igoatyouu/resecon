@@ -122,9 +122,12 @@ func (r *runner) start(password string) error {
 
 // loginConfig is how to log in with profile p, password being the password of this connection
 // (see runner.password). A profile that saves only its password's hash logs in with the hash.
-func loginConfig(p config.Profile, password string) proto.LoginConfig {
+func loginConfig(p config.Profile, password string) (proto.LoginConfig, error) {
 	login := proto.LoginConfig{Hub: p.Hub, Username: p.User, Password: password, AuthType: proto.AuthPassword}
 	switch {
+	case p.AskPassword && password == "":
+		// Stopping meanwhile forgot it: never fall back to an anonymous login
+		return login, ErrPasswordRequired
 	case p.Auth == config.AuthRadius && password != "":
 		login.AuthType = proto.AuthPlainPassword
 	case password != "":
@@ -133,7 +136,14 @@ func loginConfig(p config.Profile, password string) proto.LoginConfig {
 	default:
 		login.AuthType = proto.AuthAnonymous
 	}
-	return login
+	return login, nil
+}
+
+// forgetPassword drops the password typed for this connection (ask_password).
+func (r *runner) forgetPassword() {
+	r.mu.Lock()
+	r.typed = ""
+	r.mu.Unlock()
 }
 
 // password is the VPN password of this connection: the saved one, or the one typed for it.
@@ -167,6 +177,7 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 	lns, err := r.listen()
 	if err != nil {
 		r.logf("%v", err)
+		r.forgetPassword()
 		r.setState(StateFailed, err)
 		r.stopSelf(done)
 		return
@@ -193,6 +204,7 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 			for _, ln := range lns {
 				ln.Close() // before stopSelf: a Connect right after must find the ports free
 			}
+			r.forgetPassword() // before the state: whoever sees "failed" sees it gone
 			r.setState(StateFailed, err)
 			r.stopSelf(done)
 			return
@@ -204,6 +216,7 @@ func (r *runner) run(ctx context.Context, done chan struct{}) {
 			for _, ln := range lns {
 				ln.Close()
 			}
+			r.forgetPassword() // before the state: whoever sees "failed" sees it gone
 			r.setState(StateFailed, err)
 			r.stopSelf(done)
 			return
@@ -303,7 +316,11 @@ func (r *runner) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	login := loginConfig(p, r.password())
+	login, err := loginConfig(p, r.password())
+	if err != nil {
+		conn.Close()
+		return err
+	}
 	sess, hello, err := proto.Handshake(conn, login)
 	if err != nil {
 		conn.Close()

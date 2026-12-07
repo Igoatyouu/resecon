@@ -152,8 +152,13 @@ func loadConfig(path string) (*config.Config, error) {
 // need as they are by their hash (see config.Profile.HashPasswords): a file from an older
 // version, or written by hand, held them in clear. Comments of a hand-written file are lost, as
 // with any change saved by the daemon.
+//
+// c changes only if the file could be written: otherwise each reload would hash the SOCKS5
+// password again with a new salt, so the profile would look changed and reconnect.
 func hashSavedPasswords(path string, c *config.Config) {
-	changed, err := c.HashPasswords()
+	next := *c
+	next.Profiles = append([]config.Profile(nil), c.Profiles...)
+	changed, err := next.HashPasswords()
 	if err != nil {
 		log.Printf("config: hashing the saved passwords: %v", err)
 		return
@@ -161,10 +166,11 @@ func hashSavedPasswords(path string, c *config.Config) {
 	if !changed {
 		return
 	}
-	if err := config.Save(path, c); err != nil {
+	if err := config.Save(path, &next); err != nil {
 		log.Printf("config: saving %s with the passwords hashed: %v (they stay in clear in the file)", path, err)
 		return
 	}
+	c.Profiles = next.Profiles
 	log.Printf("config: replaced the saved passwords in %s by their hash", path)
 }
 
