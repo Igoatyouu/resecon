@@ -30,8 +30,9 @@ type Dialer interface {
 type Server struct {
 	Dialer   Dialer
 	Username string // 空なら認証なし
-	Password string
-	Logf     func(format string, args ...any)
+	// CheckPassword reports whether a password is the right one (with Username).
+	CheckPassword func(string) bool
+	Logf          func(format string, args ...any)
 }
 
 const (
@@ -174,8 +175,10 @@ func (s *Server) authUserPass(r *bufio.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	ok := subtle.ConstantTimeCompare([]byte(user), []byte(s.Username)) == 1 &&
-		subtle.ConstantTimeCompare([]byte(pass), []byte(s.Password)) == 1
+	// Both checked, so that the time taken does not tell whether the user name was right
+	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(s.Username)) == 1
+	passOK := s.CheckPassword != nil && s.CheckPassword(pass)
+	ok := userOK && passOK
 	if !ok {
 		w.Write([]byte{0x01, 0x01})
 		return errors.New("authentication failed")

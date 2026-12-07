@@ -14,6 +14,7 @@ import (
 
 	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/engine"
+	"github.com/Igoatyouu/resecon/internal/proto"
 )
 
 // The tests may run as root (in a container) with their files in /tmp, which root does not own alone
@@ -61,7 +62,7 @@ func TestConfigStoreUpdateKeepsManualEditsAndPasswords(t *testing.T) {
 	if len(after.Profiles) != 2 || after.Profiles[1].Name != "manual" {
 		t.Fatalf("manual edit lost: %+v", after.Profiles)
 	}
-	if after.Profiles[0].Socks.Listen != "127.0.0.1:1081" || after.Profiles[0].Password != "secret" {
+	if after.Profiles[0].Socks.Listen != "127.0.0.1:1081" || after.Profiles[0].PasswordHash != hashOf("u", "secret") {
 		t.Errorf("profile a = %+v", after.Profiles[0])
 	}
 }
@@ -212,7 +213,7 @@ func TestTrustCertPinsOnlyTheCertificateTheServerPresented(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := c.Profiles[0]; p.CertSHA256 != fp || p.Password != "typed" || p.Insecure {
+	if p := c.Profiles[0]; p.CertSHA256 != fp || p.PasswordHash != hashOf("u", "typed") || p.Password != "" || p.Insecure {
 		t.Errorf("after TrustCert: %+v", p)
 	}
 }
@@ -409,4 +410,10 @@ func TestTrustCertDoesNotSaveAnAskedPassword(t *testing.T) {
 	if strings.Contains(string(b), "typed") {
 		t.Errorf("the typed password was saved:\n%s", b)
 	}
+}
+
+// hashOf is what the config file saves in place of a SoftEther password.
+func hashOf(user, password string) string {
+	h := proto.HashPassword(user, password)
+	return hex.EncodeToString(h[:])
 }

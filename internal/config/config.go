@@ -2,6 +2,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +17,8 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/Igoatyouu/resecon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/secret"
 )
 
 const (
@@ -53,6 +56,10 @@ type Profile struct {
 	// PasswordSet は API 専用 (ファイルには書かない)。GET ではパスワードを返さずこれを true にし、
 	// PUT で Password が空かつ true なら保存済みのパスワードを引き継ぐ
 	PasswordSet bool `toml:"-" json:"password_set,omitempty"`
+	// PasswordHash is what is saved in place of the password, for the SoftEther password
+	// authentication: SHA0(password || UPPER(user)) in hex, all that the login needs. RADIUS needs
+	// the password itself. Never sent through the API.
+	PasswordHash string `toml:"password_hash,omitempty" json:"-"`
 	// AskPassword: the password is not saved; it is typed at each connection and kept in memory
 	// until the profile is disconnected. Not with auto_connect.
 	AskPassword bool   `toml:"ask_password,omitempty" json:"ask_password,omitempty"`
@@ -90,6 +97,9 @@ type Socks struct {
 	Username    string `toml:"username,omitempty" json:"username,omitempty"`
 	Password    string `toml:"password,omitempty" json:"password,omitempty"`
 	PasswordSet bool   `toml:"-" json:"password_set,omitempty"` // Profile.PasswordSet と同じ扱い
+	// PasswordHash is what is saved in place of Password (see secret.Hash). Never sent through the
+	// API.
+	PasswordHash string `toml:"password_hash,omitempty" json:"-"`
 	// AllowRemote lets Listen be an address other computers can reach (a user name and password
 	// are then required). Without it, only loopback addresses are accepted.
 	AllowRemote bool `toml:"allow_remote,omitempty" json:"allow_remote,omitempty"`
@@ -150,13 +160,63 @@ var domainRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(
 // Domains are passed to scutil (macOS) and resolvectl (Linux) as root, so anything else is refused.
 func ValidDomain(d string) bool { return len(d) <= 253 && domainRe.MatchString(d) }
 
-// Redacted はパスワードを伏せた写し (API で返す用)。
-func (p Profile) Redacted() Profile {
+// HasPassword reports whether the profile has a saved VPN password (or its hash).
+func (p Profile) HasPassword() bool { return p.Password != "" || p.PasswordHash != "" }
+
+// HasPassword reports whether a SOCKS5 password (or its hash) is saved.
+func (s Socks) HasPassword() bool { return s.Password != "" || s.PasswordHash != "" }
+
+// SoftEtherHash returns the saved password hash in the form the login uses, computed from the
+// password if it is saved as is (nil if neither).
+func (p Profile) SoftEtherHash() []byte {
 	if p.Password != "" {
-		p.Password, p.PasswordSet = "", true
+		h := proto.HashPassword(p.User, p.Password)
+		return h[:]
+	}
+	h, _ := hex.DecodeString(p.PasswordHash)
+	return h
+}
+
+// HashPasswords replaces the saved passwords that resecon never needs as they are by their hash:
+// the VPN password of a profile that does not use RADIUS, and the SOCKS5 password. It reports
+// whether anything changed. Called before the config file is written.
+func (p *Profile) HashPasswords() (bool, error) {
+	changed := false
+	if p.Password != "" && p.Auth != AuthRadius && !p.AskPassword {
+		p.PasswordHash, p.Password = hex.EncodeToString(p.SoftEtherHash()), ""
+		changed = true
 	}
 	if p.Socks.Password != "" {
-		p.Socks.Password, p.Socks.PasswordSet = "", true
+		h, err := secret.Hash(p.Socks.Password)
+		if err != nil {
+			return changed, err
+		}
+		p.Socks.PasswordHash, p.Socks.Password = h, ""
+		changed = true
+	}
+	return changed, nil
+}
+
+// HashPasswords hashes the passwords of every profile (see Profile.HashPasswords).
+func (c *Config) HashPasswords() (bool, error) {
+	changed := false
+	for i := range c.Profiles {
+		ch, err := c.Profiles[i].HashPasswords()
+		if err != nil {
+			return changed, err
+		}
+		changed = changed || ch
+	}
+	return changed, nil
+}
+
+// Redacted はパスワードを伏せた写し (API で返す用)。
+func (p Profile) Redacted() Profile {
+	if p.HasPassword() {
+		p.Password, p.PasswordHash, p.PasswordSet = "", "", true
+	}
+	if p.Socks.HasPassword() {
+		p.Socks.Password, p.Socks.PasswordHash, p.Socks.PasswordSet = "", "", true
 	}
 	if proxyPassword(p.Proxy) != "" {
 		p.Proxy, p.ProxyPasswordSet = withProxyPassword(p.Proxy, ""), true
@@ -185,14 +245,14 @@ func (e *ReentryError) Error() string {
 // A saved password only follows changes that cannot send it somewhere else: see
 // PasswordMustBeReentered and ProxyPasswordMustBeReentered. Otherwise it returns a *ReentryError.
 func (p *Profile) KeepPasswords(old *Profile) error {
-	if p.Password == "" && p.PasswordSet && old != nil && old.Password != "" {
+	if p.Password == "" && p.PasswordSet && old != nil && old.HasPassword() {
 		if p.PasswordMustBeReentered(*old) {
 			return &ReentryError{}
 		}
-		p.Password = old.Password
+		p.Password, p.PasswordHash = old.Password, old.PasswordHash
 	}
 	if p.Socks.Password == "" && p.Socks.PasswordSet && old != nil {
-		p.Socks.Password = old.Socks.Password
+		p.Socks.Password, p.Socks.PasswordHash = old.Socks.Password, old.Socks.PasswordHash
 	}
 	if p.ProxyPasswordSet && old != nil && proxyPassword(p.Proxy) == "" {
 		if pw := proxyPassword(old.Proxy); pw != "" {
@@ -392,7 +452,7 @@ func (p *Profile) CheckListeners() error {
 		if !p.Socks.AllowRemote {
 			return i18n.Errorf("cfg.remoteSocks", p.Socks.Listen)
 		}
-		if p.Socks.Username == "" || p.Socks.Password == "" {
+		if p.Socks.Username == "" || !p.Socks.HasPassword() {
 			return i18n.Errorf("cfg.remoteSocksNeedsAuth", p.Socks.Listen)
 		}
 	}
@@ -576,7 +636,18 @@ func (p *Profile) Normalize() error {
 		if p.AutoConnect {
 			return i18n.Errorf("cfg.askPasswordAutoConnect")
 		}
-		p.Password, p.PasswordSet = "", false // never saved
+		p.Password, p.PasswordHash, p.PasswordSet = "", "", false // never saved
+	}
+	if p.PasswordHash != "" {
+		if h, err := hex.DecodeString(p.PasswordHash); err != nil || len(h) != proto.SHA0Size {
+			return i18n.Errorf("cfg.invalidPasswordHash")
+		}
+		if p.Auth == AuthRadius && p.Password == "" {
+			return i18n.Errorf("cfg.radiusNeedsPassword")
+		}
+	}
+	if p.Socks.PasswordHash != "" && !secret.Valid(p.Socks.PasswordHash) {
+		return i18n.Errorf("cfg.invalidSocksPasswordHash")
 	}
 	if p.Mode == ModeSocks && p.Socks.Listen == "" {
 		p.Socks.Listen = "127.0.0.1:1080"
@@ -598,7 +669,7 @@ func (p *Profile) Normalize() error {
 			return i18n.Errorf("cfg.invalidDNSDomain", d)
 		}
 	}
-	if p.Socks.Username == "" && (p.Socks.Password != "" || p.Socks.PasswordSet) {
+	if p.Socks.Username == "" && (p.Socks.HasPassword() || p.Socks.PasswordSet) {
 		return i18n.Errorf("cfg.socksPasswordNeedsUser")
 	}
 	for _, f := range p.Forwards {

@@ -1,11 +1,15 @@
 package config
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Igoatyouu/resecon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/secret"
 )
 
 func TestSaveLoadRoundTrip(t *testing.T) {
@@ -147,5 +151,78 @@ func TestAskPassword(t *testing.T) {
 	p.AutoConnect = true
 	if err := p.Normalize(); err == nil {
 		t.Error("ask_password with auto_connect was accepted")
+	}
+}
+
+// The saved passwords resecon does not need as they are are replaced by their hash before the file
+// is written; RADIUS needs the password itself.
+func TestHashPasswords(t *testing.T) {
+	c := &Config{Profiles: []Profile{
+		{Name: "classic", Server: "vpn.example.com", Hub: "VPN", User: "u", Password: "secret",
+			Socks: Socks{Listen: "127.0.0.1:1080", Username: "s", Password: "socks-secret"}},
+		{Name: "radius", Server: "vpn.example.com", Hub: "VPN", User: "u", Password: "ad-secret", Auth: AuthRadius},
+	}}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := c.HashPasswords()
+	if err != nil || !changed {
+		t.Fatalf("HashPasswords = %v, %v", changed, err)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := Save(path, c); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	for _, clear := range []string{`"secret"`, "socks-secret"} {
+		if strings.Contains(string(b), clear) {
+			t.Errorf("%s saved in clear:\n%s", clear, b)
+		}
+	}
+	if !strings.Contains(string(b), "ad-secret") {
+		t.Errorf("the RADIUS password is gone:\n%s", b)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	classic := got.Profiles[0]
+	h := proto.HashPassword("u", "secret")
+	if !classic.HasPassword() || !bytes.Equal(classic.SoftEtherHash(), h[:]) {
+		t.Errorf("hash %q, want SHA0(secret || U)", classic.PasswordHash)
+	}
+	if !secret.NewVerifier(classic.Socks.PasswordHash).Verify("socks-secret") {
+		t.Errorf("SOCKS5 hash %q does not check the password", classic.Socks.PasswordHash)
+	}
+	if changed, _ := got.HashPasswords(); changed {
+		t.Error("hashing again changed something")
+	}
+
+	// Through the API: never the hash, and a profile sent back with the password redacted keeps it
+	r := classic.Redacted()
+	if r.PasswordHash != "" || r.Socks.PasswordHash != "" || !r.PasswordSet || !r.Socks.PasswordSet {
+		t.Errorf("redacted: %+v", r)
+	}
+	if err := r.KeepPasswords(&classic); err != nil || r.PasswordHash != classic.PasswordHash || r.Socks.PasswordHash != classic.Socks.PasswordHash {
+		t.Errorf("KeepPasswords = %v: %+v", err, r)
+	}
+	// The hash is bound to the user name: another user must type the password
+	r = classic.Redacted()
+	r.User = "other"
+	if err := r.KeepPasswords(&classic); err == nil {
+		t.Error("the hash followed a change of user")
+	}
+}
+
+func TestPasswordHashValidation(t *testing.T) {
+	base := Profile{Name: "a", Server: "vpn.example.com", Hub: "VPN", User: "u"}
+	for name, p := range map[string]Profile{
+		"bad hash":       func() Profile { p := base; p.PasswordHash = "zz"; return p }(),
+		"radius hash":    func() Profile { p := base; p.PasswordHash = strings.Repeat("ab", 20); p.Auth = AuthRadius; return p }(),
+		"bad socks hash": func() Profile { p := base; p.Socks = Socks{Username: "s", PasswordHash: "x"}; return p }(),
+	} {
+		if err := p.Normalize(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

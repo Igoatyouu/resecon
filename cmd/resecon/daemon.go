@@ -31,6 +31,9 @@ func runDaemon(args []string) error {
 	// 設定ファイルに誤りがあっても起動する (起動失敗→再起動を繰り返さないように)。
 	// その場合は接続設定なしで動き、修正後の 'resecon reload' で反映する
 	cfg, loadErr := loadConfig(*cfgPath)
+	if loadErr == nil {
+		hashSavedPasswords(*cfgPath, cfg)
+	}
 	if loadErr != nil {
 		log.Printf("config: %v (starting without profiles; fix it and run 'resecon reload')", loadErr)
 		cfg = &config.Config{}
@@ -145,8 +148,28 @@ func loadConfig(path string) (*config.Config, error) {
 	return config.Load(path)
 }
 
+// hashSavedPasswords replaces, in c and in the file at path, the saved passwords resecon does not
+// need as they are by their hash (see config.Profile.HashPasswords): a file from an older
+// version, or written by hand, held them in clear. Comments of a hand-written file are lost, as
+// with any change saved by the daemon.
+func hashSavedPasswords(path string, c *config.Config) {
+	changed, err := c.HashPasswords()
+	if err != nil {
+		log.Printf("config: hashing the saved passwords: %v", err)
+		return
+	}
+	if !changed {
+		return
+	}
+	if err := config.Save(path, c); err != nil {
+		log.Printf("config: saving %s with the passwords hashed: %v (they stay in clear in the file)", path, err)
+		return
+	}
+	log.Printf("config: replaced the saved passwords in %s by their hash", path)
+}
+
 // tightenConfigMode makes the config file readable by its owner only, as resecon creates it: it
-// holds passwords in clear, and a file rewritten by hand (sudo vim, a copy) may come back readable
+// holds RADIUS and proxy passwords in clear, and the hashes of the others, and a file rewritten by hand (sudo vim, a copy) may come back readable
 // by everyone.
 func tightenConfigMode(path string) {
 	fi, err := os.Stat(path)
@@ -221,6 +244,7 @@ func (s *configStore) reload() error {
 	if err != nil {
 		return err
 	}
+	hashSavedPasswords(s.path, c)
 	s.cfg = c
 	s.m.Apply(c)
 	s.applySocketGroup(c)
@@ -273,6 +297,9 @@ func (s *configStore) update(f func(c *config.Config) error) error {
 		return err
 	}
 	if err := next.Validate(); err != nil {
+		return err
+	}
+	if _, err := next.HashPasswords(); err != nil {
 		return err
 	}
 	if err := config.Save(s.path, next); err != nil {
@@ -358,7 +385,7 @@ func (s *configStore) TrustCert(name, fp, password string) error {
 			if p.Server != used.Server || p.Proxy != used.Proxy || p.CertSHA256 != used.CertSHA256 || p.Insecure != used.Insecure {
 				return i18n.Errorf("api.profileChanged", name)
 			}
-			if p.Password != "" && password == "" {
+			if p.HasPassword() && password == "" {
 				return &config.ReentryError{Cert: true}
 			}
 			if password != "" && !p.AskPassword { // never saved for those

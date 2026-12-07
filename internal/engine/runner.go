@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/forward"
 	"github.com/Igoatyouu/resecon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/secret"
 	"github.com/Igoatyouu/resecon/internal/socks5"
 	"github.com/Igoatyouu/resecon/internal/transport"
 )
@@ -44,7 +46,7 @@ type dialerBox struct{ d forward.Dialer }
 
 func newRunner(p config.Profile, m *Manager) *runner {
 	r := &runner{profile: p, m: m, mac: profileMAC(p.Name)}
-	r.status = Status{Name: p.Name, Mode: p.Mode, Server: p.Server, Hub: p.Hub, User: p.User, State: StateDisconnected, Since: time.Now(), AutoConnect: p.AutoConnect, CertCheck: p.CertCheck(), PasswordSaved: p.Password != "", AskPassword: p.AskPassword}
+	r.status = Status{Name: p.Name, Mode: p.Mode, Server: p.Server, Hub: p.Hub, User: p.User, State: StateDisconnected, Since: time.Now(), AutoConnect: p.AutoConnect, CertCheck: p.CertCheck(), PasswordSaved: p.HasPassword(), AskPassword: p.AskPassword}
 	return r
 }
 
@@ -116,6 +118,22 @@ func (r *runner) start(password string) error {
 	r.cancel, r.done = cancel, make(chan struct{})
 	go r.run(ctx, r.done)
 	return nil
+}
+
+// loginConfig is how to log in with profile p, password being the password of this connection
+// (see runner.password). A profile that saves only its password's hash logs in with the hash.
+func loginConfig(p config.Profile, password string) proto.LoginConfig {
+	login := proto.LoginConfig{Hub: p.Hub, Username: p.User, Password: password, AuthType: proto.AuthPassword}
+	switch {
+	case p.Auth == config.AuthRadius && password != "":
+		login.AuthType = proto.AuthPlainPassword
+	case password != "":
+	case !p.AskPassword && p.Auth != config.AuthRadius && p.PasswordHash != "":
+		login.PasswordHash = p.SoftEtherHash()
+	default:
+		login.AuthType = proto.AuthAnonymous
+	}
+	return login
 }
 
 // password is the VPN password of this connection: the saved one, or the one typed for it.
@@ -262,7 +280,7 @@ func (r *runner) listen() ([]net.Listener, error) {
 		}
 		lns = append(lns, ln)
 		socksAddr = ln.Addr().String()
-		srv := &socks5.Server{Dialer: r, Username: p.Socks.Username, Password: p.Socks.Password, Logf: r.logf}
+		srv := &socks5.Server{Dialer: r, Username: p.Socks.Username, CheckPassword: socksPasswordCheck(p.Socks), Logf: r.logf}
 		go srv.Serve(ln)
 	}
 	for _, f := range p.Forwards {
@@ -285,13 +303,7 @@ func (r *runner) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	password := r.password()
-	login := proto.LoginConfig{Hub: p.Hub, Username: p.User, Password: password, AuthType: proto.AuthPassword}
-	if password == "" {
-		login.AuthType = proto.AuthAnonymous
-	} else if p.Auth == config.AuthRadius {
-		login.AuthType = proto.AuthPlainPassword
-	}
+	login := loginConfig(p, r.password())
 	sess, hello, err := proto.Handshake(conn, login)
 	if err != nil {
 		conn.Close()
@@ -356,4 +368,13 @@ func profileMAC(name string) net.HardwareAddr {
 	mac := net.HardwareAddr(h[:6])
 	mac[0] = 0x5e // ローカル管理・ユニキャスト
 	return mac
+}
+
+// socksPasswordCheck checks the SOCKS5 password against the saved one, or its hash.
+func socksPasswordCheck(s config.Socks) func(string) bool {
+	if s.PasswordHash != "" {
+		return secret.NewVerifier(s.PasswordHash).Verify
+	}
+	want := []byte(s.Password)
+	return func(pass string) bool { return subtle.ConstantTimeCompare([]byte(pass), want) == 1 }
 }

@@ -40,8 +40,11 @@ type LoginConfig struct {
 	Hub      string
 	Username string
 	Password string // AuthType=AuthPassword のとき
-	AuthType uint32
-	UniqueID []byte // 20 バイト。nil なら乱数
+	// PasswordHash is HashPassword(Username, Password), for AuthPassword when only the hash is
+	// saved: it is all the login needs. Used in place of Password when set.
+	PasswordHash []byte
+	AuthType     uint32
+	UniqueID     []byte // 20 バイト。nil なら乱数
 }
 
 // Hello はサーバの Hello。
@@ -154,7 +157,11 @@ func loginPack(cfg LoginConfig, random []byte) *Pack {
 	p.AddStr("username", cfg.Username)
 	p.AddInt("authtype", cfg.AuthType)
 	if cfg.AuthType == AuthPassword {
-		sp := SecurePassword(HashPassword(cfg.Username, cfg.Password), random)
+		hashed := HashPassword(cfg.Username, cfg.Password)
+		if len(cfg.PasswordHash) == SHA0Size {
+			hashed = [SHA0Size]byte(cfg.PasswordHash)
+		}
+		sp := SecurePassword(hashed, random)
 		p.AddData("secure_password", sp[:])
 	}
 	if cfg.AuthType == AuthPlainPassword {

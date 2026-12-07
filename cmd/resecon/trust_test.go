@@ -94,7 +94,7 @@ func TestTrustCommandPinsTheCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := c.Profiles[0]; p.CertSHA256 != fp || p.Password != "secret" {
+	if p := c.Profiles[0]; p.CertSHA256 != fp || p.PasswordHash != hashOf("u", "secret") {
 		t.Errorf("profile after trust: %+v", p)
 	}
 }

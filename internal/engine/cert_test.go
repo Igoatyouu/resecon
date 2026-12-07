@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -13,6 +14,8 @@ import (
 	"time"
 
 	"github.com/Igoatyouu/resecon/internal/config"
+	"github.com/Igoatyouu/resecon/internal/proto"
+	"github.com/Igoatyouu/resecon/internal/secret"
 )
 
 // selfSignedServer is a TLS server whose certificate the system does not trust. It counts the
@@ -194,5 +197,38 @@ func TestAskPasswordProfile(t *testing.T) {
 	waitState(t, m, "x", StateFailed) // the self-signed certificate stops it
 	if got := r.password(); got != "" {
 		t.Errorf("password kept after the profile stopped: %q", got)
+	}
+}
+
+// A profile that saves only its password's hash logs in with it; RADIUS and typed passwords are
+// sent as they are.
+func TestLoginConfig(t *testing.T) {
+	h := proto.HashPassword("u", "secret")
+	p := config.Profile{Hub: "VPN", User: "u", PasswordHash: hex.EncodeToString(h[:])}
+	if l := loginConfig(p, ""); l.AuthType != proto.AuthPassword || !bytes.Equal(l.PasswordHash, h[:]) || l.Password != "" {
+		t.Errorf("hash only: %+v", l)
+	}
+	p.PasswordHash = ""
+	if l := loginConfig(p, ""); l.AuthType != proto.AuthAnonymous {
+		t.Errorf("no password: %+v", l)
+	}
+	p.Auth = config.AuthRadius
+	if l := loginConfig(p, "ad"); l.AuthType != proto.AuthPlainPassword || l.Password != "ad" {
+		t.Errorf("RADIUS: %+v", l)
+	}
+	p.Auth, p.AskPassword = "", true
+	if l := loginConfig(p, "typed"); l.AuthType != proto.AuthPassword || l.Password != "typed" || l.PasswordHash != nil {
+		t.Errorf("typed: %+v", l)
+	}
+}
+
+// The SOCKS5 password is checked against its hash, or the password of a file not rewritten yet.
+func TestSocksPasswordCheck(t *testing.T) {
+	h, _ := secret.Hash("pw")
+	for _, s := range []config.Socks{{PasswordHash: h}, {Password: "pw"}} {
+		check := socksPasswordCheck(s)
+		if !check("pw") || check("other") || check("") {
+			t.Errorf("%+v: wrong check", s)
+		}
 	}
 }
