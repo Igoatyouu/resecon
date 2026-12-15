@@ -2,6 +2,14 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-15
+
+### Added
+
+- SSH host keys per VPN: `resecon ssh-config` writes `~/.ssh/resecon/config`, to include at the top of `~/.ssh/config`. Each profile in `nic` mode then has its own `known_hosts` file: a host reached through its VPN (a private address in its networks, not through a jump host) is checked against that file and the usual `known_hosts`, never against another VPN's, so that machines of two VPNs with the same address no longer stop SSH with "REMOTE HOST IDENTIFICATION HAS CHANGED". SSH still checks every key; other hosts are checked against the usual `known_hosts` and every profile's file. Needs OpenSSH 9.6 or later (or the fix of CVE-2023-51385, which `ssh-config` checks). See [SSH host keys per VPN](docs/ssh.md), which also shows the old lines of `known_hosts` to remove once.
+- `resecon route <host>` shows which connected profile reaches a host, or why none does.
+- `resecon status <profile>` and the app show the networks a `nic` profile routes through the VPN besides its subnet: its `nic.routes` and the routes pushed by the hub that were applied.
+
 ## [0.5.5] - 2026-12-07
 
 ### Security
@@ -109,6 +117,7 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.6.0]: https://github.com/Igoatyouu/resecon/releases/tag/v0.6.0
 [0.5.5]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.5
 [0.5.4]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.4
 [0.5.3]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.3
