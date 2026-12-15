@@ -77,6 +77,7 @@ func printDetail(s engine.Status) {
 	row("detail.serverInfo", s.ServerInfo)
 	row("detail.interface", s.Interface)
 	row("detail.address", s.Address)
+	row("detail.networks", strings.Join(s.Networks, ", "))
 	row("detail.gateway", s.Gateway)
 	row("detail.dns", strings.Join(s.DNS, ", "))
 	row("detail.socks", s.Socks)

@@ -107,6 +107,7 @@ func detailRows(s engine.Status) [][2]string {
 		add("detail.refusedCert", transport.FormatFingerprint(s.Cert.SHA256))
 	}
 	add("detail.address", s.Address)
+	add("detail.networks", strings.Join(s.Networks, ", "))
 	add("detail.gateway", s.Gateway)
 	add("detail.dns", strings.Join(s.DNS, ", "))
 	add("detail.interface", s.Interface)

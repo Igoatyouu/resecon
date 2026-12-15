@@ -41,6 +41,26 @@ var messages = map[string]string{
 	"cfg.privilegedPort":           "%s: ports below 1024 are set in the config file only, by an administrator",
 	"cfg.invalidServer":            "invalid server %q: use host:port, with a host name or an IP address and a port from 1 to 65535",
 	"cfg.remoteForward":            "port forward %s can be reached from other computers: listen on 127.0.0.1, or set allow_remote = true on this forward",
+	// resecon route and ssh-config
+	"route.invalidHost":    "%q is not a host name or an IP address",
+	"route.resolve":        "cannot resolve %s: %v",
+	"route.oneAddress":     "%s has several addresses: %v",
+	"route.split":          "the addresses of %s go through two profiles (%s and %s)",
+	"route.notIPv4":        "%s is not an IPv4 address: resecon carries only IPv4",
+	"route.none":           "%s is not in the networks of a connected profile in nic mode",
+	"route.tie":            "%s is in the networks of two connected profiles: resecon cannot tell which one reaches it",
+	"route.system":         "cannot find the route to %s: %v",
+	"route.otherInterface": "%s is in the networks of %s, but the system sends it through %s, not %s",
+	"sshcfg.sameKey":       "profiles %q and %q would share the known_hosts file known_hosts_%s: rename one",
+	"sshcfg.exePath":       "the path of resecon (%s) holds characters the SSH config would have to quote: install resecon in a folder whose path has only letters, digits and / . _ + -",
+	"sshcfg.sshUnusable":   "this ssh cannot read the SSH config resecon writes (%s): it needs OpenSSH 9.6 or later",
+	"sshcfg.sshUnsafe":     "this ssh accepts host names with quotes, which could then run commands through the SSH config (CVE-2023-51385, fixed in OpenSSH 9.6): update it",
+	"sshcfg.exeUnsafe":     "other users could replace %s, which SSH would run at each connection (%s belongs to someone else or others can write to it): install resecon in a folder only you or root can change",
+	"sshcfg.noSSH":         "ssh not found",
+	"sshcfg.notDir":        "%s is not a folder",
+	"sshcfg.notOwner":      "%s belongs to another user: SSH would refuse the files in it",
+	"sshcfg.writable":      "other users can write to %s: make it writable by you only (chmod go-w)",
+	"sshcfg.root":          "run resecon ssh-config as your own user, without sudo: it writes into your ~/.ssh",
 	// API
 	"api.certNotPresented": "this is not the certificate the server of %s presented: connect again, then trust the certificate it shows",
 	"api.profileChanged":   "profile %s changed after the connection attempt: connect again",
@@ -54,6 +74,8 @@ commands:
   trust <profile> [sha256]
                          trust the server certificate the last connection refused, and connect
   reload                 make the daemon re-read the config file
+  route <host>           show which profile reaches a host
+  ssh-config [--print]   write the SSH config that gives each profile its own known_hosts file
   service install|uninstall [--user]
                          register / remove the daemon (launchd / systemd)
   daemon [flags]         run the daemon (normally started by launchd / systemd)
@@ -61,6 +83,16 @@ commands:
   debug dump|socks       connect without the daemon (for troubleshooting)
 `,
 	"cli.noProfiles":            "no profiles",
+	"cli.routeFound":            "%s goes through %s (%s); SSH checks its key in ~/.ssh/resecon/known_hosts_%s",
+	"cli.sshConfigWritten":      "wrote %s",
+	"cli.sshConfigProfiles":     "known_hosts file of each nic profile:",
+	"cli.sshConfigNoProfile":    "no profile in nic mode: SSH keeps the usual known_hosts (profiles in SOCKS mode are not covered)",
+	"cli.sshConfigInclude":      "\nTo use it, add this line at the top of ~/.ssh/config, before any Host or Match line:\n\n  %s\n",
+	"cli.sshConfigMisplaced":    "warning: in ~/.ssh/config, the Include of %s comes after a Host or Match line, so it only applies to the hosts of that block: move it to the top of the file",
+	"cli.sshConfigIncluded":     "~/.ssh/config already loads it.",
+	"cli.sshConfigOverride":     "warning: %s sets %q: SSH keeps the first value it finds, so for the hosts it applies to, the resecon config cannot choose the known_hosts files, or (UpdateHostKeys) the keys of one VPN's machine may be removed when you log in to another's with the same address",
+	"cli.sshConfigChecked":      "checked: SSH uses the known_hosts file of %[2]s for %[1]s",
+	"cli.sshConfigCheckFailed":  "warning: for %s, reached through %s, SSH does not use %s first (it uses %s): check what sets UserKnownHostsFile in your SSH config",
 	"cli.noSuchProfile":         "no such profile: %s",
 	"cli.connected":             "connected: %s (%s)",
 	"cli.waitTimeout":           "timed out waiting for the connection (the daemon keeps trying)",
@@ -125,6 +157,7 @@ commands:
 	"detail.gateway":       "Gateway",
 	"detail.dns":           "DNS",
 	"detail.interface":     "Virtual NIC",
+	"detail.networks":      "Networks",
 	"detail.socks":         "SOCKS5",
 	"detail.forward":       "Port forward",
 	"detail.session":       "Session",

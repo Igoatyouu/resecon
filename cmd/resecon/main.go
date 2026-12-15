@@ -28,6 +28,10 @@ func main() {
 		err = runTrust(args)
 	case "reload":
 		err = runReload(args)
+	case "route":
+		err = runRoute(args)
+	case "ssh-config":
+		err = runSSHConfig(args)
 	case "service":
 		err = runService(args)
 	case "daemon":

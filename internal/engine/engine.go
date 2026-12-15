@@ -44,6 +44,11 @@ type Status struct {
 	Address    string    `json:"address,omitempty"`
 	Gateway    string    `json:"gateway,omitempty"`
 	DNS        []string  `json:"dns,omitempty"`
+	// Networks: in nic mode, the networks the profile routes through the tunnel besides its subnet
+	// (Address): nic.routes and the routes pushed by the hub that were applied. Not the full-tunnel
+	// routes of default_gateway. resecon route and the SSH config use them to tell which profile
+	// reaches an address.
+	Networks []string `json:"networks,omitempty"`
 	// Warnings: what the connection lacks without being unsafe, such as the VPN's DNS servers when
 	// they could not be set outside default_gateway.
 	Warnings    []string `json:"warnings,omitempty"`

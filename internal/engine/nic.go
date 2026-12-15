@@ -116,6 +116,8 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 
 	r.dialer.Store(&dialerBox{&net.Dialer{}})
 	defer r.dialer.Store(nil)
+	// Before showing it connected, so that a connected nic profile always lists its networks
+	r.update(func(s *Status) { s.Networks = tunnelNetworks(settings) })
 	r.connected(sess, dev.Name(), lease.IP.String(), addrString(lease.Router), addrStrings(lease.DNS), warnings)
 	r.logf("nic %s: %s gw %s routes %v dhcp routes %v dns %v %v default_gateway=%v", dev.Name(), lease.IP, lease.Router, settings.Routes, settings.PushedRoutes, settings.DNS, settings.DNSDomains, settings.DefaultGateway)
 
@@ -143,6 +145,24 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 			lease = nl
 		}
 	}
+}
+
+// tunnelNetworks lists the networks settings route through the tunnel besides its subnet: the
+// profile's routes and the routes pushed by the hub that are applied (not those of default_gateway).
+func tunnelNetworks(s nic.Settings) []string {
+	var out []string
+	add := func(p netip.Prefix) {
+		if v := p.Masked().String(); !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	for _, p := range s.Routes {
+		add(p)
+	}
+	for _, r := range s.PushedRoutes {
+		add(r.Dst)
+	}
+	return out
 }
 
 // staticLease は固定アドレス設定をリース形式にする (未設定なら nil)。

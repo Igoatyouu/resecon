@@ -15,6 +15,8 @@ All commands except `service`, `daemon`, `debug` and `version` talk to the runni
 | [`disconnect <profile>`](#disconnect) | Disconnects |
 | [`trust <profile> [sha256]`](#trust) | Trusts the server certificate the last connection stopped on, then connects |
 | [`reload`](#reload) | Makes the daemon re-read the config file |
+| [`route <host>`](#route) | Shows which profile reaches a host |
+| [`ssh-config [--print]`](#ssh-config) | Writes the SSH config that gives each profile its own `known_hosts` file |
 | [`service install` / `uninstall`](#service) | Registers or removes the daemon |
 | [`daemon`](#daemon) | Runs the daemon in the foreground |
 | [`debug dump` / `debug socks`](#debug) | Connects without the daemon, for troubleshooting |
@@ -30,7 +32,7 @@ office-socks  socks  connected     10.99.0.190/24  vpn.example.com:443
 datacenter    nic    disconnected  -               vpn.example.com:443
 ```
 
-With a profile name, it shows the address, gateway, DNS servers, virtual interface, SOCKS5 address, forwards, session and traffic.
+With a profile name, it shows the address, the networks routed through the VPN, gateway, DNS servers, virtual interface, SOCKS5 address, forwards, session and traffic.
 
 Aliases: `list`, `ls`.
 
@@ -78,6 +80,24 @@ resecon reload
 Re-reads the [config file](configuration.md) and applies the changes. Unchanged profiles are left alone. A changed or deleted profile is disconnected; a new or changed profile connects if it has `auto_connect = true`. Sending `SIGHUP` to the daemon does the same.
 
 If the file has an error, the daemon keeps the previous configuration and the command prints the error.
+
+## route
+
+```console
+$ resecon route 172.27.226.108
+172.27.226.108 goes through staging-rdv (utun6); SSH checks its key in ~/.ssh/resecon/known_hosts_staging-rdv
+```
+
+Shows the connected `nic` profile that reaches a host (a name or an IPv4 address), or why none does. `route --is <key> <host> [<jump>]` prints nothing and only succeeds if the profile with that key reaches the host and there is no jump host: the SSH config written by [`ssh-config`](#ssh-config) runs it. See [SSH host keys per VPN](ssh.md#how-it-works) for the rules.
+
+## ssh-config
+
+```sh
+resecon ssh-config            # writes ~/.ssh/resecon/config
+resecon ssh-config --print    # prints it instead
+```
+
+Writes the SSH config that gives each `nic` profile its own `known_hosts` file, so that machines of two VPNs with the same address do not clash. Run it as your own user, then add `Include ~/.ssh/resecon/config` at the top of `~/.ssh/config`, and run it again: it then checks with `ssh -G` that SSH uses each connected profile's file, and lists the lines of your SSH config that would defeat it. It refuses to write the file if `ssh` accepts host names with shell characters (OpenSSH before 9.6), or if someone other than you and root could replace resecon. See [SSH host keys per VPN](ssh.md).
 
 ## service
 

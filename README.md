@@ -18,6 +18,7 @@ resecon connects to a SoftEther VPN Server (4.x and 5.x) either as a **virtual n
 - **Static addresses** for hubs without a DHCP server
 - **HTTP proxy** support to reach the VPN server
 - **Certificate pinning** for self-signed servers
+- **SSH host keys per VPN**: machines of two VPNs that share an address no longer trigger SSH's "host identification has changed" warning ([how](docs/ssh.md))
 - **Automatic reconnection**, and profiles that connect at startup
 - **In-app updates** on macOS, from this repository's releases only
 
@@ -191,6 +192,7 @@ sudo rm -rf /etc/resecon
 | [Configuration](docs/configuration.md) | Profiles, modes, routes, DNS, static addresses, certificates, proxies, port forwards |
 | [App](docs/app.md) | Menu bar app, connection manager, profile editor |
 | [Command line](docs/cli.md) | Every `resecon` command |
+| [SSH host keys per VPN](docs/ssh.md) | Separate `known_hosts` files for machines of two VPNs with the same address |
 | [Daemon](docs/daemon.md) | System and user daemons, permissions, files, logs |
 | [Updates](docs/updates.md) | How in-app updates work and what they trust |
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and how to fix them |
