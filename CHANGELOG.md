@@ -2,6 +2,20 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-15
+
+### Security
+
+- If you use `resecon ssh-config`, run it again after updating. Until then, the config of 0.6.0 keeps working as in 0.6.0, and `ssh` prints a line asking to write it again.
+- SSH host keys per VPN: a host that resecon cannot place in one VPN (two profiles hold its address, another route wins, a jump host, the daemon not running) is now checked against the usual `known_hosts` only. 0.6.0 also accepted a key from any profile's file there, so a machine of one VPN could pass for one of another VPN with the same address. A line on the terminal now says when a host in a connected profile's networks gets no profile, and why. Through a jump host, only an IP address is checked: a host name is not sent to this computer's DNS.
+- SSH host keys per VPN: a profile's `known_hosts` file is now bound to its server and hub, not only its name. A profile deleted and created again with the same name for another VPN, or moved to another server or hub, no longer inherits the keys learned through the old one. `resecon ssh-config` lists the files no profile uses any more. The files of 0.6.0 are among them: the first connection to each machine asks for its key again, or see [Coming from 0.6.0](docs/ssh.md#coming-from-060) to keep them.
+- The warning `resecon route` prints at each SSH connection replaces control, format and separator characters, so a profile name cannot send escape sequences to the terminal or reorder the line.
+- `golang.org/x/net` 0.65.0, and built with Go 1.27.5 (GO-2026-7037, GO-2026-7038, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+
+### Fixed
+
+- The networks a `nic` profile lists in its status (and that `resecon route` uses) are now only the routes resecon added: a route that already existed, which resecon leaves as it is, was listed too although its traffic may go elsewhere. Those are now listed apart, under **Routed elsewhere**.
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
@@ -117,6 +131,7 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.6.1]: https://github.com/Igoatyouu/resecon/releases/tag/v0.6.1
 [0.6.0]: https://github.com/Igoatyouu/resecon/releases/tag/v0.6.0
 [0.5.5]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.5
 [0.5.4]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.4
