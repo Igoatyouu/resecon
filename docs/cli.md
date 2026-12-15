@@ -32,7 +32,7 @@ office-socks  socks  connected     10.99.0.190/24  vpn.example.com:443
 datacenter    nic    disconnected  -               vpn.example.com:443
 ```
 
-With a profile name, it shows the address, the networks routed through the VPN, gateway, DNS servers, virtual interface, SOCKS5 address, forwards, session and traffic.
+With a profile name, it shows the address, the networks routed through the VPN (and, under **Routed elsewhere**, those it asked for that already had a route, which resecon left as they were), gateway, DNS servers, virtual interface, SOCKS5 address, forwards, session and traffic.
 
 Aliases: `list`, `ls`.
 
@@ -88,7 +88,7 @@ $ resecon route 172.27.226.108
 172.27.226.108 goes through staging-rdv (utun6); SSH checks its key in ~/.ssh/resecon/known_hosts_staging-rdv
 ```
 
-Shows the connected `nic` profile that reaches a host (a name or an IPv4 address), or why none does. `route --is <key> <host> [<jump>]` prints nothing and only succeeds if the profile with that key reaches the host and there is no jump host: the SSH config written by [`ssh-config`](#ssh-config) runs it. See [SSH host keys per VPN](ssh.md#how-it-works) for the rules.
+Shows the connected `nic` profile that reaches a host (a name or an IPv4 address), or why none does. `route --is <key> <host> [<jump>]` prints nothing and only succeeds if the profile with that key reaches the host and there is no jump host; `route --warn <host> [<jump>]` prints why a host in a connected profile's networks gets no profile. The SSH config written by [`ssh-config`](#ssh-config) runs both. See [SSH host keys per VPN](ssh.md#how-it-works) for the rules.
 
 ## ssh-config
 
@@ -97,7 +97,7 @@ resecon ssh-config            # writes ~/.ssh/resecon/config
 resecon ssh-config --print    # prints it instead
 ```
 
-Writes the SSH config that gives each `nic` profile its own `known_hosts` file, so that machines of two VPNs with the same address do not clash. Run it as your own user, then add `Include ~/.ssh/resecon/config` at the top of `~/.ssh/config`, and run it again: it then checks with `ssh -G` that SSH uses each connected profile's file, and lists the lines of your SSH config that would defeat it. It refuses to write the file if `ssh` accepts host names with shell characters (OpenSSH before 9.6), or if someone other than you and root could replace resecon. See [SSH host keys per VPN](ssh.md).
+Writes the SSH config that gives each `nic` profile its own `known_hosts` file, so that machines of two VPNs with the same address do not clash. Run it as your own user, then add `Include ~/.ssh/resecon/config` at the top of `~/.ssh/config`, and run it again: it then checks with `ssh -G` that SSH uses each connected profile's file, lists the lines of your SSH config that would defeat it, and the `known_hosts` files no profile uses any more. It refuses to write the file if `ssh` accepts host names with shell characters (OpenSSH before 9.6), or if someone other than you and root could replace resecon. See [SSH host keys per VPN](ssh.md).
 
 ## service
 

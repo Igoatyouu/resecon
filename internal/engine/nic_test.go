@@ -249,16 +249,12 @@ func TestFullTunnelNeedsDNSServers(t *testing.T) {
 }
 
 func TestTunnelNetworks(t *testing.T) {
-	s := nic.Settings{
-		Address:        netip.MustParsePrefix("172.27.226.53/24"),
-		DefaultGateway: true, // its 0/1 and 128/1 are not listed
-		Routes:         []netip.Prefix{netip.MustParsePrefix("10.20.0.0/16"), netip.MustParsePrefix("10.30.1.5/16")},
-		PushedRoutes: []l2.Route{
-			{Dst: netip.MustParsePrefix("192.168.122.0/24")},
-			{Dst: netip.MustParsePrefix("10.20.0.0/16")},
-		},
-	}
-	got := tunnelNetworks(s)
+	got := tunnelNetworks([]netip.Prefix{
+		netip.MustParsePrefix("10.20.0.0/16"),
+		netip.MustParsePrefix("10.30.1.5/16"),
+		netip.MustParsePrefix("192.168.122.0/24"),
+		netip.MustParsePrefix("10.20.0.0/16"),
+	})
 	want := []string{"10.20.0.0/16", "10.30.0.0/16", "192.168.122.0/24"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tunnelNetworks = %v, want %v", got, want)

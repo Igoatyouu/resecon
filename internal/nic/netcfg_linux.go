@@ -33,19 +33,18 @@ func ipNet(p netip.Prefix) *net.IPNet {
 
 // Apply は dev にアドレス・経路・DNS を設定し、元に戻す関数を返す。
 // 途中で失敗した場合はそこまでの設定を戻してからエラーを返す。
-// warnings lists what could not be set without making the connection unsafe (see dnsFailure).
-func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings []string, _ error) {
+func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, applied Applied, _ error) {
 	var undos []func()
 	undo := func() {
 		for i := len(undos) - 1; i >= 0; i-- {
 			undos[i]()
 		}
 	}
-	fail := func(err error) (Undo, []string, error) { undo(); return nil, nil, err }
+	fail := func(err error) (Undo, Applied, error) { undo(); return nil, Applied{}, err }
 
 	link, err := netlink.LinkByName(dev.Name())
 	if err != nil {
-		return nil, nil, err
+		return nil, Applied{}, err
 	}
 	if s.MTU >= 576 {
 		netlink.LinkSetMTU(link, s.MTU)
@@ -121,8 +120,14 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings 
 		if s.Gateway.IsValid() && viaGateway(s.Address, p) {
 			r.Gw = s.Gateway.AsSlice()
 		}
-		if _, err := addRoute(r); err != nil {
+		added, err := addRoute(r)
+		if err != nil {
 			return fail(err)
+		}
+		if added {
+			applied.Routes = append(applied.Routes, p)
+		} else {
+			applied.Existing = append(applied.Existing, p)
 		}
 	}
 	for _, pr := range s.PushedRoutes {
@@ -130,8 +135,14 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings 
 		if !pr.Gateway.IsUnspecified() && viaGateway(s.Address, pr.Dst) {
 			r.Gw = pr.Gateway.AsSlice()
 		}
-		if _, err := addRoute(r); err != nil {
+		added, err := addRoute(r)
+		if err != nil {
 			return fail(err)
+		}
+		if added {
+			applied.Routes = append(applied.Routes, pr.Dst)
+		} else {
+			applied.Existing = append(applied.Existing, pr.Dst)
 		}
 	}
 
@@ -142,12 +153,12 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings 
 				return fail(fatal)
 			}
 			logf("%s", warning)
-			warnings = append(warnings, warning)
+			applied.Warnings = append(applied.Warnings, warning)
 		} else {
 			undos = append(undos, func() { exec.Command("resolvectl", "revert", dev.Name()).Run() })
 		}
 	}
-	return undo, warnings, nil
+	return undo, applied, nil
 }
 
 // blockIPv6 refuses IPv6 traffic outside the local networks while the VPN is the default gateway:

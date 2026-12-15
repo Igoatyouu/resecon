@@ -26,11 +26,10 @@ func netmask(bits int) string {
 }
 
 // Apply は utun にアドレス・経路・DNS を設定し、元に戻す関数を返す。
-// warnings lists what could not be set without making the connection unsafe (see dnsFailure).
-func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings []string, _ error) {
+func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, applied Applied, _ error) {
 	u, ok := dev.(*utun)
 	if !ok {
-		return nil, nil, errors.New("unexpected device type")
+		return nil, Applied{}, errors.New("unexpected device type")
 	}
 	var undos []func()
 	undo := func() {
@@ -38,7 +37,7 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings 
 			undos[i]()
 		}
 	}
-	fail := func(err error) (Undo, []string, error) { undo(); return nil, nil, err }
+	fail := func(err error) (Undo, Applied, error) { undo(); return nil, Applied{}, err }
 
 	name := u.Name()
 	ip := s.Address.Addr().String()
@@ -80,15 +79,27 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings 
 	}
 	for _, p := range s.Routes {
 		// 次ホップの決定は L2 エミュレーションが行う (サブネット外ならゲートウェイ)
-		if _, err := rt.add(p, "-interface", name); err != nil {
+		added, err := rt.add(p, "-interface", name)
+		if err != nil {
 			return fail(err)
+		}
+		if added {
+			applied.Routes = append(applied.Routes, p)
+		} else {
+			applied.Existing = append(applied.Existing, p)
 		}
 	}
 	// DHCP の経路も utun に向け、経路ごとのゲートウェイは L2 エミュレーションに渡す
 	u.setRoutes(s.PushedRoutes)
 	for _, r := range s.PushedRoutes {
-		if _, err := rt.add(r.Dst, "-interface", name); err != nil {
+		added, err := rt.add(r.Dst, "-interface", name)
+		if err != nil {
 			return fail(err)
+		}
+		if added {
+			applied.Routes = append(applied.Routes, r.Dst)
+		} else {
+			applied.Existing = append(applied.Existing, r.Dst)
 		}
 	}
 
@@ -100,12 +111,12 @@ func Apply(dev Device, s Settings, logf func(string, ...any)) (_ Undo, warnings 
 				return fail(fatal)
 			}
 			logf("%s", warning)
-			warnings = append(warnings, warning)
+			applied.Warnings = append(applied.Warnings, warning)
 		} else {
 			undos = append(undos, func() { scutil("remove " + key + "\n") })
 		}
 	}
-	return undo, warnings, nil
+	return undo, applied, nil
 }
 
 // routeCmd runs route(8) (replaced in tests).

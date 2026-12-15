@@ -35,6 +35,16 @@ type Settings struct {
 	DNSDomains     []string       // この DNS で解決するドメイン (DefaultGateway 時は全ドメイン)
 }
 
+// Applied is what Apply did besides its settings: the warnings (what could not be set without
+// making the connection unsafe, see dnsFailure), and the routes of Settings.Routes and
+// Settings.PushedRoutes it added. A route that already existed (another VPN, the local network) is
+// left as it is and listed in Existing instead: the traffic to it may not go through the tunnel.
+type Applied struct {
+	Warnings []string
+	Routes   []netip.Prefix
+	Existing []netip.Prefix
+}
+
 // Undo は Apply した設定を元に戻す。
 type Undo func()
 

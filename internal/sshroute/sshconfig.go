@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,20 +27,34 @@ type Entry struct {
 	Key  string
 }
 
-// Entries gives each profile name its key, and refuses two profiles with the same key: they would
+// Entries gives each profile its key, and refuses two profiles with the same key: they would
 // share their known_hosts file.
-func Entries(names []string) ([]Entry, error) {
+func Entries(ids []ID) ([]Entry, error) {
 	var out []Entry
 	seen := map[string]string{}
-	for _, n := range names {
-		k := Key(n)
+	for _, id := range ids {
+		k := id.Key()
 		if other, ok := seen[k]; ok {
-			return nil, i18n.Errorf("sshcfg.sameKey", other, n, k)
+			return nil, i18n.Errorf("sshcfg.sameKey", other, id.Name, k)
 		}
-		seen[k] = n
-		out = append(out, Entry{Name: n, Key: k})
+		seen[k] = id.Name
+		out = append(out, Entry{Name: id.Name, Key: k})
 	}
 	return out, nil
+}
+
+// Orphans returns the known_hosts files in dir (~/.ssh/resecon) that no profile of es uses any
+// more: a profile removed, renamed, or moved to another server or hub.
+func Orphans(dir string, es []Entry) []string {
+	m, _ := filepath.Glob(filepath.Join(dir, "known_hosts_*"))
+	var out []string
+	for _, f := range m {
+		k := strings.TrimPrefix(filepath.Base(f), "known_hosts_")
+		if !slices.ContainsFunc(es, func(e Entry) bool { return e.Key == k }) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // safePath is a path that needs no quoting in a shell, in the SSH config, or in its tokens (%).
@@ -52,9 +67,11 @@ const usualKnownHosts = "~/.ssh/known_hosts ~/.ssh/known_hosts2"
 // --is <key> <host> <jump>' says the host is reached through that profile's VPN: SSH then compares
 // the host key with the profile's own file, then the usual known_hosts. A new key goes to the
 // profile's file (the first one). The usual files stay in the list, so that a key pinned there
-// before, such as GitHub's, still stops a connection that a hub sends to another machine. A last
-// block, for every other host, compares with the usual files and every profile's file: a key
-// learned through a VPN still counts when the name is reached another way.
+// before, such as GitHub's, still stops a connection that a hub sends to another machine. Every
+// other host gets the usual files only, as without resecon: when resecon cannot tell which VPN
+// reaches a host, no VPN's keys count for it. The last block, which sets nothing, runs 'exe route
+// --warn <host> <jump>', which says on the terminal why a host in a profile's networks gets no
+// profile (see Ambiguity).
 //
 // UpdateHostKeys stays off, as SSH sets it when UserKnownHostsFile is set: with several files, the
 // keys it learns go to the first one and the host's lines are removed from the others, which
@@ -73,11 +90,11 @@ func Config(exe string, es []Entry) (string, error) {
 #
 # Each resecon profile in nic mode has its own known_hosts file, for the hosts reached through
 # that profile's VPN, so that machines of two VPNs with the same address do not clash. SSH still
-# checks every host key, also against the usual known_hosts.
+# checks every host key, also against the usual known_hosts. Other hosts use the usual
+# known_hosts only.
 #
 # Load this file at the top of ~/.ssh/config, before any Host or Match line:
 #   ` + IncludeLine + "\n")
-	all := usualKnownHosts
 	for _, e := range es {
 		if !ValidKey(e.Key) {
 			return "", fmt.Errorf("invalid key %q", e.Key)
@@ -85,10 +102,9 @@ func Config(exe string, es []Entry) (string, error) {
 		file := "~/.ssh/resecon/known_hosts_" + e.Key
 		fmt.Fprintf(&b, "\n# Profile %s\nMatch final exec \"%s route --is %s '%%h' '%%j'\"\n    UserKnownHostsFile %s %s\n",
 			strconv.QuoteToASCII(e.Name), exe, e.Key, file, usualKnownHosts)
-		all += " " + file
 	}
 	if len(es) > 0 {
-		fmt.Fprintf(&b, "\n# Other hosts: the usual known_hosts, and the keys learned through each VPN\nMatch final all\n    UserKnownHostsFile %s\n", all)
+		fmt.Fprintf(&b, "\n# Other hosts keep the usual known_hosts. This only warns when a host is in a profile's\n# networks but resecon cannot tell which VPN reaches it; it sets nothing.\nMatch final exec \"%s route --warn '%%h' '%%j'\"\n", exe)
 	}
 	return b.String(), nil
 }

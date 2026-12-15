@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -24,8 +25,17 @@ import (
 
 // runRoute shows which profile reaches a host. With --is <key> <host> [<jump>], it says nothing
 // and only succeeds if that profile does: the SSH config written by ssh-config runs it from Match
-// exec, with the ProxyJump host as <jump>.
+// exec, with the ProxyJump host as <jump>. With --warn <host> [<jump>], it says on standard error
+// why a host in a profile's networks gets no profile, and always fails (see sshroute.Ambiguity).
 func runRoute(args []string) error {
+	if (len(args) == 2 || len(args) == 3) && args[0] == "--warn" {
+		jump := ""
+		if len(args) == 3 {
+			jump = args[2]
+		}
+		routeWarn(args[1], jump)
+		os.Exit(1)
+	}
 	if (len(args) == 3 || len(args) == 4) && args[0] == "--is" {
 		jump := ""
 		if len(args) == 4 {
@@ -49,7 +59,7 @@ func runRoute(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Println(i18n.T("cli.routeFound", args[0], p.Name, p.Interface, sshroute.Key(p.Name)))
+	fmt.Println(i18n.T("cli.routeFound", args[0], p.Name, p.Interface, p.Key))
 	return nil
 }
 
@@ -67,22 +77,88 @@ func routeIs(key, host, jump string) bool {
 	if err != nil {
 		return false
 	}
-	n := 0
+	n, legacy := 0, 0
 	for _, s := range st {
-		if sshroute.Key(s.Name) == key {
+		id := sshroute.ID{Name: s.Name, Server: s.Server, Hub: s.Hub}
+		if id.Key() == key {
 			n++
 		}
+		if id.LegacyKey() == key {
+			legacy++
+		}
+	}
+	// A key of 0.6.1 or later ends with 16 hex digits: never taken for the name of another profile
+	if n == 0 && legacy == 1 && !newKeyShape.MatchString(key) {
+		return legacyRouteIs(c, key, host, st)
 	}
 	if n != 1 {
 		return false
 	}
 	// Only the profile of key may answer yes: if it is not connected, no need to resolve host
 	ps := sshroute.Profiles(st)
-	if !slices.ContainsFunc(ps, func(p sshroute.Profile) bool { return sshroute.Key(p.Name) == key }) {
+	if !slices.ContainsFunc(ps, func(p sshroute.Profile) bool { return p.Key == key }) {
 		return false
 	}
 	p, err := sshroute.Lookup(c, host, ps, net.DefaultResolver, sshroute.SystemRoute)
-	return err == nil && sshroute.Key(p.Name) == key
+	return err == nil && p.Key == key
+}
+
+var newKeyShape = regexp.MustCompile(`-[0-9a-f]{16}$`)
+
+// legacyRouteIs answers for a config written by 0.6.0, whose keys were the profile name alone,
+// as 0.6.0 did, and asks to write the config again: the profile keeps its 0.6.0 file until then.
+// Answering no instead would send every host to the last block of that config, which compares
+// keys with every profile's file.
+func legacyRouteIs(c context.Context, key, host string, st []engine.Status) bool {
+	ps := sshroute.Profiles(st)
+	i := slices.IndexFunc(st, func(s engine.Status) bool {
+		return (sshroute.ID{Name: s.Name, Server: s.Server, Hub: s.Hub}).LegacyKey() == key
+	})
+	j := slices.IndexFunc(ps, func(p sshroute.Profile) bool { return p.Name == st[i].Name })
+	if j < 0 {
+		return false
+	}
+	fmt.Fprintln(os.Stderr, i18n.T("route.oldConfig"))
+	p, err := sshroute.Lookup(c, host, ps, net.DefaultResolver, sshroute.SystemRoute)
+	return err == nil && p.Name == ps[j].Name
+}
+
+// routeWarn prints why host, in a connected profile's networks, gets no profile. It says nothing
+// when in doubt (daemon not running, name that does not resolve): it runs at each connection.
+func routeWarn(host, jump string) {
+	if jump != "" {
+		if jump = jumpHost(jump); !sshroute.ValidHost(jump) {
+			return
+		}
+	}
+	if !sshroute.ValidHost(host) {
+		return
+	}
+	c, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	st, err := client().Status(c)
+	if err != nil {
+		return
+	}
+	ps := sshroute.Profiles(st)
+	if len(ps) == 0 {
+		return
+	}
+	if w := sshroute.Ambiguity(c, host, jump, ps, net.DefaultResolver, sshroute.SystemRoute); w != "" {
+		// Profile names may hold anything: nothing but text reaches the terminal
+		fmt.Fprintln(os.Stderr, sshroute.Printable(w))
+	}
+}
+
+// jumpHost is the host of a ProxyJump entry ([user@]host[:port]), for checking it before printing.
+func jumpHost(j string) string {
+	if i := strings.LastIndex(j, "@"); i >= 0 {
+		j = j[i+1:]
+	}
+	if h, _, err := net.SplitHostPort(j); err == nil {
+		return h
+	}
+	return j
 }
 
 // runSSHConfig writes ~/.ssh/resecon/config (see package sshroute).
@@ -105,13 +181,13 @@ func runSSHConfig(args []string) error {
 	if err != nil {
 		return err
 	}
-	var names []string
+	var ids []sshroute.ID
 	for _, s := range st {
 		if s.Mode == config.ModeNIC {
-			names = append(names, s.Name)
+			ids = append(ids, sshroute.ID{Name: s.Name, Server: s.Server, Hub: s.Hub})
 		}
 	}
-	entries, err := sshroute.Entries(names)
+	entries, err := sshroute.Entries(ids)
 	if err != nil {
 		return err
 	}
@@ -146,6 +222,9 @@ func runSSHConfig(args []string) error {
 		for _, e := range entries {
 			fmt.Printf("  %-20s ~/.ssh/resecon/known_hosts_%s\n", e.Name, e.Key)
 		}
+	}
+	for _, f := range sshroute.Orphans(filepath.Dir(path), entries) {
+		fmt.Println(i18n.T("cli.sshConfigOrphan", f))
 	}
 	userCfg, err := os.ReadFile(filepath.Join(home, ".ssh", "config"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -215,7 +294,7 @@ func checkSSHConfig(st []engine.Status) {
 		c, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		out, err := exec.CommandContext(c, "ssh", "-G", addr).Output()
 		cancel()
-		want := "~/.ssh/resecon/known_hosts_" + sshroute.Key(p.Name)
+		want := "~/.ssh/resecon/known_hosts_" + p.Key
 		got := ""
 		for _, l := range strings.Split(string(out), "\n") {
 			if v, ok := strings.CutPrefix(l, "userknownhostsfile "); ok {

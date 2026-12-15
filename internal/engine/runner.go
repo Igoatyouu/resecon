@@ -97,7 +97,7 @@ func (r *runner) setState(st State, err error) {
 		}
 		if st != StateConnected {
 			s.Session, s.Address, s.Gateway, s.DNS, s.ServerInfo, s.Interface = "", "", "", nil, "", ""
-			s.Networks = nil
+			s.Networks, s.ExistingNetworks = nil, nil
 			s.Warnings = nil
 		}
 	})

@@ -45,10 +45,14 @@ type Status struct {
 	Gateway    string    `json:"gateway,omitempty"`
 	DNS        []string  `json:"dns,omitempty"`
 	// Networks: in nic mode, the networks the profile routes through the tunnel besides its subnet
-	// (Address): nic.routes and the routes pushed by the hub that were applied. Not the full-tunnel
-	// routes of default_gateway. resecon route and the SSH config use them to tell which profile
+	// (Address): the routes of nic.routes and pushed by the hub that resecon added (a route that
+	// already existed is left as it is and not listed). Not the full-tunnel routes of default_gateway. resecon route and the SSH config use them to tell which profile
 	// reaches an address.
 	Networks []string `json:"networks,omitempty"`
+	// ExistingNetworks: in nic mode, the networks of nic.routes and pushed by the hub that already
+	// had a route (another VPN, the local network), which resecon left as it is: their traffic may
+	// not go through the tunnel.
+	ExistingNetworks []string `json:"existing_networks,omitempty"`
 	// Warnings: what the connection lacks without being unsafe, such as the VPN's DNS servers when
 	// they could not be set outside default_gateway.
 	Warnings    []string `json:"warnings,omitempty"`

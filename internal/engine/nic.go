@@ -108,7 +108,7 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 	if err := fullTunnelDNSProblem(p, settings); err != nil {
 		return err
 	}
-	undo, warnings, err := nic.Apply(dev, settings, r.logf)
+	undo, applied, err := nic.Apply(dev, settings, r.logf)
 	if err != nil {
 		return err
 	}
@@ -117,8 +117,11 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 	r.dialer.Store(&dialerBox{&net.Dialer{}})
 	defer r.dialer.Store(nil)
 	// Before showing it connected, so that a connected nic profile always lists its networks
-	r.update(func(s *Status) { s.Networks = tunnelNetworks(settings) })
-	r.connected(sess, dev.Name(), lease.IP.String(), addrString(lease.Router), addrStrings(lease.DNS), warnings)
+	r.update(func(s *Status) {
+		s.Networks = tunnelNetworks(applied.Routes)
+		s.ExistingNetworks = tunnelNetworks(applied.Existing)
+	})
+	r.connected(sess, dev.Name(), lease.IP.String(), addrString(lease.Router), addrStrings(lease.DNS), applied.Warnings)
 	r.logf("nic %s: %s gw %s routes %v dhcp routes %v dns %v %v default_gateway=%v", dev.Name(), lease.IP, lease.Router, settings.Routes, settings.PushedRoutes, settings.DNS, settings.DNSDomains, settings.DefaultGateway)
 
 	for {
@@ -147,20 +150,15 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 	}
 }
 
-// tunnelNetworks lists the networks settings route through the tunnel besides its subnet: the
-// profile's routes and the routes pushed by the hub that are applied (not those of default_gateway).
-func tunnelNetworks(s nic.Settings) []string {
+// tunnelNetworks lists the networks routed through the tunnel besides its subnet: the routes of
+// the profile and those pushed by the hub that nic.Apply added (not a route that already existed,
+// which may go elsewhere, nor those of default_gateway).
+func tunnelNetworks(added []netip.Prefix) []string {
 	var out []string
-	add := func(p netip.Prefix) {
+	for _, p := range added {
 		if v := p.Masked().String(); !slices.Contains(out, v) {
 			out = append(out, v)
 		}
-	}
-	for _, p := range s.Routes {
-		add(p)
-	}
-	for _, r := range s.PushedRoutes {
-		add(r.Dst)
 	}
 	return out
 }

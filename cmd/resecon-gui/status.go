@@ -108,6 +108,7 @@ func detailRows(s engine.Status) [][2]string {
 	}
 	add("detail.address", s.Address)
 	add("detail.networks", strings.Join(s.Networks, ", "))
+	add("detail.existingNetworks", strings.Join(s.ExistingNetworks, ", "))
 	add("detail.gateway", s.Gateway)
 	add("detail.dns", strings.Join(s.DNS, ", "))
 	add("detail.interface", s.Interface)

@@ -10,40 +10,46 @@ import (
 )
 
 func TestEntries(t *testing.T) {
-	es, err := Entries([]string{"algo-rdv", "WITBE Paris"})
-	if err != nil || len(es) != 2 || es[0].Key != "algo-rdv" || es[1].Key != Key("WITBE Paris") {
+	ids := []ID{{"algo-rdv", "a:443", "H"}, {"WITBE Paris", "p:443", "H"}}
+	es, err := Entries(ids)
+	if err != nil || len(es) != 2 || es[0].Key != ids[0].Key() || es[1].Key != ids[1].Key() || es[1].Name != "WITBE Paris" {
 		t.Fatalf("Entries = %+v, %v", es, err)
 	}
-	if _, err := Entries([]string{"same", "same"}); err == nil {
+	if _, err := Entries([]ID{{"same", "s", "h"}, {"same", "s", "h"}}); err == nil {
 		t.Error("two profiles with the same key: want an error")
 	}
 }
 
 func TestConfig(t *testing.T) {
 	const exe = "/Applications/resecon.app/Contents/MacOS/resecon"
-	es, _ := Entries([]string{"algo-rdv", "evil\"\nHost *\n  ProxyCommand touch /tmp/pwned\n#"})
+	es, _ := Entries([]ID{{"algo-rdv", "a:443", "H"}, {"evil\"\nHost *\n  ProxyCommand touch /tmp/pwned\n#", "e", "h"}})
 	cfg, err := Config(exe, es)
 	if err != nil {
 		t.Fatal(err)
 	}
+	k := es[0].Key
 	for _, want := range []string{
-		"Match final exec \"" + exe + " route --is algo-rdv '%h' '%j'\"\n    UserKnownHostsFile ~/.ssh/resecon/known_hosts_algo-rdv ~/.ssh/known_hosts ~/.ssh/known_hosts2\n",
-		"Match final all\n    UserKnownHostsFile ~/.ssh/known_hosts ~/.ssh/known_hosts2 ~/.ssh/resecon/known_hosts_algo-rdv ~/.ssh/resecon/known_hosts_" + es[1].Key + "\n",
+		"Match final exec \"" + exe + " route --is " + k + " '%h' '%j'\"\n    UserKnownHostsFile ~/.ssh/resecon/known_hosts_" + k + " ~/.ssh/known_hosts ~/.ssh/known_hosts2\n",
+		"Match final exec \"" + exe + " route --warn '%h' '%j'\"\n",
 	} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("config lacks\n%s\ngot:\n%s", want, cfg)
 		}
 	}
-	// The catch-all block comes last: SSH keeps the first value
-	if strings.Index(cfg, "Match final all") < strings.LastIndex(cfg, "Match final exec") {
-		t.Error("Match final all is not last")
+	// Other hosts keep SSH's default: no catch-all block listing the profiles' files
+	if strings.Contains(cfg, "Match final all") || strings.Count(cfg, "known_hosts_"+k) != 1 {
+		t.Errorf("a profile's file is used outside its block:\n%s", cfg)
+	}
+	// The warning block comes last and sets nothing
+	if !strings.HasSuffix(cfg, "route --warn '%h' '%j'\"\n") {
+		t.Error("the warning block is not last, or sets something")
 	}
 	// The profile name only appears quoted in a comment
 	for _, line := range strings.Split(cfg, "\n") {
 		l := strings.TrimSpace(line)
 		f := strings.Fields(l)
 		ok := l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "Match final exec \""+exe+" route --is ") ||
-			l == "Match final all" || len(f) > 0 && f[0] == "UserKnownHostsFile"
+			strings.HasPrefix(l, "Match final exec \""+exe+" route --warn ") || len(f) > 0 && f[0] == "UserKnownHostsFile"
 		if !ok {
 			t.Errorf("unexpected line %q", line)
 		}
@@ -84,10 +90,14 @@ func TestConfigWithSSH(t *testing.T) {
 	if !safePath.MatchString(dir) {
 		t.Skip("temporary folder path needs quoting")
 	}
-	// A fake resecon: "route --is <key> <host> <jump>" succeeds for algo-rdv, 10.9.9.9 and no jump
+	es, _ := Entries([]ID{{"staging-rdv", "s:443", "RDV"}, {"algo-rdv", "a:443", "RDV"}})
+	algo := es[1].Key
+	// A fake resecon: "route --is <key> <host> <jump>" succeeds for algo, 10.9.9.9 and no jump;
+	// "route --warn <host> <jump>" warns for 10.9.9.10
 	exe := filepath.Join(dir, "resecon")
-	os.WriteFile(exe, []byte("#!/bin/sh\n[ $# = 5 ] && [ \"$1 $2 $3 $4\" = 'route --is algo-rdv 10.9.9.9' ] && [ -z \"$5\" ]\n"), 0o755)
-	es, _ := Entries([]string{"staging-rdv", "algo-rdv"})
+	os.WriteFile(exe, []byte("#!/bin/sh\n"+
+		"if [ \"$2\" = --warn ]; then [ \"$3\" = 10.9.9.10 ] && echo 'resecon: ambiguous' >&2; exit 1; fi\n"+
+		"[ $# = 5 ] && [ \"$1 $2 $3 $4\" = 'route --is "+algo+" 10.9.9.9' ] && [ -z \"$5\" ]\n"), 0o755)
 	cfg, err := Config(exe, es)
 	if err != nil {
 		t.Fatal(err)
@@ -109,8 +119,8 @@ func TestConfigWithSSH(t *testing.T) {
 		return ""
 	}
 	home, _ := os.UserHomeDir()
-	profile := home + "/.ssh/resecon/known_hosts_algo-rdv " + home + "/.ssh/known_hosts " + home + "/.ssh/known_hosts2"
-	catchAll := home + "/.ssh/known_hosts " + home + "/.ssh/known_hosts2 " + home + "/.ssh/resecon/known_hosts_staging-rdv " + home + "/.ssh/resecon/known_hosts_algo-rdv"
+	profile := home + "/.ssh/resecon/known_hosts_" + algo + " " + home + "/.ssh/known_hosts " + home + "/.ssh/known_hosts2"
+	catchAll := home + "/.ssh/known_hosts " + home + "/.ssh/known_hosts2" // SSH's default
 	for _, tc := range []struct {
 		args []string
 		want string
@@ -125,6 +135,11 @@ func TestConfigWithSSH(t *testing.T) {
 			t.Errorf("%v: known_hosts %q, want %q", tc.args, got, tc.want)
 		}
 	}
+	// The warning reaches the terminal, and changes nothing
+	out, _ := exec.Command(ssh, "-F", main, "-G", "10.9.9.10").CombinedOutput()
+	if !strings.Contains(string(out), "resecon: ambiguous") || !strings.Contains(string(out), "userknownhostsfile "+catchAll+"\n") {
+		t.Errorf("10.9.9.10: no warning, or not the usual known_hosts:\n%s", out)
+	}
 	// A host name with shell characters never reaches the shell
 	marker := filepath.Join(dir, "pwned")
 	exec.Command(ssh, "-F", main, "-G", "a'$(touch "+marker+")'").Run()
@@ -132,6 +147,18 @@ func TestConfigWithSSH(t *testing.T) {
 	exec.Command(ssh, "-F", main, "-G", "-J", "b'$(touch "+marker+")'", "10.9.9.9").Run()
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("a host name ran a command")
+	}
+}
+
+func TestOrphans(t *testing.T) {
+	dir := t.TempDir()
+	es, _ := Entries([]ID{{"algo-rdv", "a:443", "H"}})
+	for _, f := range []string{"known_hosts_" + es[0].Key, "known_hosts_algo-rdv", "config"} {
+		os.WriteFile(filepath.Join(dir, f), nil, 0o600)
+	}
+	got := Orphans(dir, es)
+	if len(got) != 1 || got[0] != filepath.Join(dir, "known_hosts_algo-rdv") {
+		t.Errorf("Orphans = %v", got)
 	}
 }
 
