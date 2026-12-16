@@ -9,7 +9,7 @@ import (
 )
 
 func TestSystemPlistIsOnDemand(t *testing.T) {
-	p := systemPlist("/Applications/resecon.app/Contents/MacOS/resecon", "/etc/resecon/config.toml", "/var/log/resecon.log", 80)
+	p := systemPlist("/Applications/resecon.app/Contents/MacOS/resecon", "/etc/resecon/config.toml", "/var/log/resecon.log", 80, false)
 	for _, want := range []string{
 		"<key>Sockets</key>",
 		"<key>Listeners</key>",
@@ -45,6 +45,14 @@ func TestCheckRootOnly(t *testing.T) {
 	if os.Geteuid() != 0 {
 		if err := checkRootOnly(t.TempDir()); err == nil {
 			t.Error("a user-owned directory must be refused")
+		}
+	}
+}
+
+func TestManagedPlistRequiresPolicy(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		if strings.Contains(systemPlist("exe", "conf", "log", 80, managed), "<string>-managed</string>") != managed {
+			t.Errorf("startup policy mismatch: %v", managed)
 		}
 	}
 }

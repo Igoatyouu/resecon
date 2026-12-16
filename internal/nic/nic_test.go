@@ -22,3 +22,10 @@ func TestDNSFailure(t *testing.T) {
 		t.Errorf("no domains: warning %q", warning)
 	}
 }
+
+func TestRequiredSplitDNSFailure(t *testing.T) {
+	warning, fatal := dnsFailure(Settings{RequireDNS: true, DNSDomains: []string{"corp.example"}}, errors.New("unavailable"))
+	if fatal == nil || warning != "" {
+		t.Fatal("required VPN DNS failed open")
+	}
+}

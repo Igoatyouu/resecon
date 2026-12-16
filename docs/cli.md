@@ -6,7 +6,7 @@ resecon <command> [arguments]
 
 On macOS the command is inside the app, at `/Applications/resecon.app/Contents/MacOS/resecon`. The [installation steps](../README.md#macos) show how to link it into your `PATH`.
 
-All commands except `service`, `daemon`, `debug` and `version` talk to the running daemon. To use them without `sudo`, see [Permissions](daemon.md#permissions).
+All commands except `service`, `daemon` and `version` talk to the running daemon. To use them without `sudo`, see [Permissions](daemon.md#permissions).
 
 | Command | Does |
 |---|---|
@@ -19,7 +19,6 @@ All commands except `service`, `daemon`, `debug` and `version` talk to the runni
 | [`ssh-config [--print]`](#ssh-config) | Writes the SSH config that gives each profile its own `known_hosts` file |
 | [`service install` / `uninstall`](#service) | Registers or removes the daemon |
 | [`daemon`](#daemon) | Runs the daemon in the foreground |
-| [`debug dump` / `debug socks`](#debug) | Connects without the daemon, for troubleshooting |
 | `version` | Prints the version |
 
 ## status
@@ -102,6 +101,7 @@ Writes the SSH config that gives each `nic` profile its own `known_hosts` file, 
 ## service
 
 ```sh
+sudo resecon service install --managed  # require a preconfigured managed policy
 sudo resecon service install            # system daemon: nic and socks modes
 resecon service install --user          # user daemon: socks mode only, no root
 sudo resecon service uninstall
@@ -110,12 +110,15 @@ resecon service uninstall --user
 
 | Flag | Default | Description |
 |---|---|---|
+| `--managed` | off | Require an existing managed configuration for system installation |
 | `--user` | off | Register a daemon for your user instead of the system daemon |
 | `-config <path>` | see [Configuration](configuration.md#where-the-file-is) | Config file the daemon uses |
 
 `install` copies the binary to a path only root can write, registers it with launchd (macOS) or systemd (Linux), and creates the config file if needed. Run it again after updating by hand. See [Daemon](daemon.md).
 
 ## daemon
+
+`-managed` requires a valid [managed configuration](managed.md) on every start. The installer sets it automatically when `api.managed` is true.
 
 ```sh
 sudo resecon daemon -config /etc/resecon/config.toml
@@ -127,34 +130,3 @@ Runs the daemon in the foreground, with logs on the terminal. launchd and system
 |---|---|---|
 | `-config <path>` | see [Configuration](configuration.md#where-the-file-is) | Config file |
 | `-socket <path>` | `/var/run/resecon.sock` as root | Control socket |
-
-## debug
-
-These commands connect directly, without the daemon or a config file. They are meant for troubleshooting.
-
-```sh
-# Print the server certificate fingerprint and the server version
-resecon debug dump -server vpn.example.com:443 -insecure -duration 1s
-
-# Log in and write the received frames to a pcap file for 10 seconds
-resecon debug dump -server vpn.example.com:443 -hub VPN -user alice -pass secret -pcap out.pcap
-
-# Run a SOCKS5 proxy in the foreground
-resecon debug socks -server vpn.example.com:443 -hub VPN -user alice -pass secret -listen 127.0.0.1:1080
-```
-
-| Flag | Commands | Description |
-|---|---|---|
-| `-server host:port` | both | VPN server |
-| `-hub name` | both | Virtual hub (default `VPN`) |
-| `-user`, `-pass` | both | Credentials. No password means anonymous |
-| `-radius` | both | RADIUS / NT domain authentication |
-| `-proxy URL` | both | HTTP proxy |
-| `-insecure` | both | Do not verify the server certificate |
-| `-pcap file` | `dump` | Write received frames to a pcap file |
-| `-duration 10s` | `dump` | How long to receive |
-| `-arp 10.0.0.1` | `dump` | Send an ARP request to this address, to check that sending works |
-| `-listen addr` | `socks` | SOCKS5 listen address (default `127.0.0.1:1080`) |
-| `-forward listen=target` | `socks` | Port forward, can be repeated |
-
-Passing a password on the command line leaves it in your shell history.

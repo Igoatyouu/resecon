@@ -1,0 +1,8 @@
+package api
+
+import "golang.org/x/sys/unix"
+
+func rootUID(fd int) bool {
+	cred, err := unix.GetsockoptXucred(fd, unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
+	return err == nil && cred.Uid == 0
+}

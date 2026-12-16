@@ -34,8 +34,10 @@ type Config struct {
 
 // API はデーモンの制御用ソケット設定。
 type API struct {
-	Socket string `toml:"socket,omitempty" json:"socket,omitempty"` // 空なら既定
-	Group  string `toml:"group,omitempty" json:"group,omitempty"`   // ソケットを操作できるグループ (root 実行時)
+	// Managed enforces the deployment policy in managed.go and implies LockProfiles.
+	Managed bool   `toml:"managed,omitempty" json:"managed,omitempty"`
+	Socket  string `toml:"socket,omitempty" json:"socket,omitempty"` // 空なら既定
+	Group   string `toml:"group,omitempty" json:"group,omitempty"`   // ソケットを操作できるグループ (root 実行時)
 	// LockProfiles refuses every change to the profiles through the socket (adding, editing,
 	// deleting, trusting a certificate): they change only by editing this file as root. For a
 	// company that deploys the profiles: a program running as a member of the socket's group can
@@ -48,6 +50,8 @@ var ErrProfilesLocked = errors.New(i18n.T("cfg.profilesLocked"))
 
 // Profile は 1 つの VPN 接続設定。
 type Profile struct {
+	// Derived from API.Managed. Never accepted from an individual profile.
+	Managed  bool   `toml:"-" json:"-"`
 	Name     string `toml:"name" json:"name"`
 	Server   string `toml:"server" json:"server"` // host:port (port 省略時 443)
 	Hub      string `toml:"hub" json:"hub"`
@@ -453,6 +457,12 @@ func redactedURL(raw string) string {
 // It is checked when a profile is saved through the daemon and before listening, not when the
 // config file is read, so that a file written by an older version still loads.
 func (p *Profile) CheckListeners() error {
+	if p.Mode == ModeSocks && (len(p.Socks.Username) > 255 || len(p.Socks.Password) > 255) {
+		return errors.New("SOCKS5 credentials must fit in 255 bytes each")
+	}
+	if p.Mode == ModeSocks && p.Socks.Username != "" && !p.Socks.HasPassword() {
+		return errors.New("a SOCKS5 user name requires a non-empty password")
+	}
 	if p.Mode == ModeSocks && p.Socks.Listen != "" && !isLoopback(p.Socks.Listen) {
 		if !p.Socks.AllowRemote {
 			return i18n.Errorf("cfg.remoteSocks", p.Socks.Listen)
@@ -534,13 +544,14 @@ func defaultPath(name string) string {
 	return filepath.Join(dir, name, "config.toml")
 }
 
-// Load は設定ファイルを読み、既定値を補って検証する。ファイルが無ければ空の設定を返す。
+// Load rejects a missing file: treating it as empty would reset access controls.
 func Load(path string) (*Config, error) {
 	var c Config
-	if _, err := toml.DecodeFile(path, &c); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return &c, nil
-		}
+	meta, err := toml.DecodeFile(path, &c)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.API.checkKeys(meta, c.API.Managed); err != nil {
 		return nil, err
 	}
 	if err := c.normalize(); err != nil {
@@ -550,16 +561,17 @@ func Load(path string) (*Config, error) {
 }
 
 // LoadAPI reads only the [api] section of the config file, for when the profiles have an error:
-// the daemon and 'service install' must still use the socket settings it gives (a group narrower
+// the daemon must still use the socket settings it gives (a group narrower
 // than the default, say) rather than fall back to the defaults.
 func LoadAPI(path string) (*API, error) {
 	var c struct {
 		API API `toml:"api"`
 	}
-	if _, err := toml.DecodeFile(path, &c); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return &API{}, nil
-		}
+	meta, err := toml.DecodeFile(path, &c)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.API.checkKeys(meta, false); err != nil {
 		return nil, err
 	}
 	return &c.API, nil
@@ -571,6 +583,9 @@ func (c *Config) normalize() error {
 
 // Validate は全プロファイルを検証し、既定値を補う。
 func (c *Config) Validate() error {
+	if err := c.API.applyPolicy(); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for i := range c.Profiles {
 		p := &c.Profiles[i]
@@ -581,8 +596,17 @@ func (c *Config) Validate() error {
 			return i18n.Errorf("cfg.duplicateName", p.Name)
 		}
 		seen[p.Name] = true
+		p.Managed = c.API.Managed
+		if p.Managed && p.HasPassword() {
+			return fmt.Errorf("managed profile %q: remove saved VPN credentials", p.Name)
+		}
 		if err := p.Normalize(); err != nil {
 			return i18n.Errorf("cfg.profileError", p.Name, err)
+		}
+		if p.Managed {
+			if err := p.checkManaged(); err != nil {
+				return fmt.Errorf("managed profile %q: %w", p.Name, err)
+			}
 		}
 	}
 	return nil

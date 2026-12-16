@@ -70,7 +70,7 @@ In `socks` mode, only apps that use the proxy reach the VPN.
 
 ## Names behind the VPN do not resolve
 
-In `nic` mode, VPN DNS is used only for the domains the hub pushes, or the ones in `dns_domains`. Set `dns = true` and list your domains (see [DNS](configuration.md#dns)).
+In `nic` mode, VPN DNS is disabled unless explicitly enabled. Set `dns = true` and list your domains (see [DNS](configuration.md#dns)).
 
 On Linux, VPN DNS needs systemd-resolved. Check with `resolvectl status`.
 
@@ -83,11 +83,7 @@ In `socks` mode, use `socks5h://` (not `socks5://`) so that names are resolved o
 
 ## macOS says the app is damaged or cannot be opened
 
-resecon is not notarized by Apple. Right-click the app in Finder and choose **Open**, or run:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/resecon.app
-```
+The macOS build lacks Apple notarization. Keep Gatekeeper enabled. Check the [release signature](updates.md#verifying-a-download) and obtain an approved build from IT if blocked.
 
 ## Server error codes
 

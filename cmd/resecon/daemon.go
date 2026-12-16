@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"os/user"
 	"runtime"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 
 func runDaemon(args []string) error {
 	fs := flag.NewFlagSet("daemon", flag.ExitOnError)
+	managed := fs.Bool("managed", false, "require managed policy at startup")
 	cfgPath := fs.String("config", config.DefaultPath(), "config file")
 	socket := fs.String("socket", "", "control socket (default: api.socket from the config file, or "+api.DefaultSocket()+")")
 	fs.Parse(args)
@@ -31,15 +33,23 @@ func runDaemon(args []string) error {
 	// 設定ファイルに誤りがあっても起動する (起動失敗→再起動を繰り返さないように)。
 	// その場合は接続設定なしで動き、修正後の 'resecon reload' で反映する
 	cfg, loadErr := loadConfig(*cfgPath)
-	if loadErr == nil {
-		hashSavedPasswords(*cfgPath, cfg)
+	if *managed {
+		if loadErr != nil {
+			return fmt.Errorf("managed configuration: %w", loadErr)
+		}
+		if !cfg.API.Managed {
+			return fmt.Errorf("managed service requires api.managed = true")
+		}
 	}
 	if loadErr != nil {
 		log.Printf("config: %v (starting without profiles; fix it and run 'resecon reload')", loadErr)
 		cfg = &config.Config{}
-		if a, err := loadAPISection(*cfgPath); err == nil && *socket == "" {
-			*socket = a.Socket // the [api] section still applies when a profile has an error
+		if a, err := loadAPISection(*cfgPath); err == nil {
+			cfg.API = *a
 		}
+	}
+	if cfg.API.Managed && (os.Geteuid() != 0 || *socket != "" && *socket != api.SystemSocket) {
+		return fmt.Errorf("managed mode requires the system daemon and the default socket")
 	}
 	if *socket == "" {
 		*socket = cfg.API.Socket
@@ -65,29 +75,37 @@ func runDaemon(args []string) error {
 	}
 	activated := ln != nil
 	if activated {
+		if err := checkActivatedGroup(group); err != nil {
+			ln.Close()
+			return err
+		}
 		log.Printf("started on demand by launchd")
 	} else {
 		// 先にソケットを確保する。別のデーモンが動いていたら、接続を始める前にここで終わる
 		if ln, err = api.Listen(*socket, group); err != nil {
 			return err
 		}
-		defer os.Remove(*socket)
+		defer ln.Close()
 	}
 
 	nic.CleanupStale(log.Printf) // 前回の異常終了で残った DNS 設定など
 	m := engine.NewManager()
 	defer m.Close()
-	store := &configStore{path: *cfgPath, cfg: cfg, m: m}
+	if loadErr == nil {
+		hashSavedPasswords(*cfgPath, cfg)
+	}
+	store := &configStore{path: *cfgPath, cfg: cfg, m: m, activated: activated, group: group}
 	if !activated {
 		// The group of the socket follows the file (launchd's socket follows the plist instead)
-		store.socket, store.group = *socket, group
+		store.socket = *socket
 	}
 	m.Apply(cfg)
 
 	quit := make(chan struct{})
 	var once sync.Once
 	shutdown := func() { once.Do(func() { stopDaemon(quit, activated) }) }
-	srv := &api.Server{Manager: m, Store: store, Reload: store.reload, Shutdown: shutdown, SocketGroupGen: store.groupGen.Load}
+	srv := &api.Server{Manager: m, Store: store, Reload: store.reload, Shutdown: shutdown, SocketGroupGen: store.groupGen.Load,
+		Managed: store.managed, RootOnly: store.rootOnly.Load}
 	go func() {
 		if err := srv.Serve(ln); err != nil {
 			log.Printf("api: %v", err)
@@ -108,12 +126,8 @@ func runDaemon(args []string) error {
 			log.Printf("shutting down (requested via API)")
 			return nil
 		case <-hup:
-			gen := store.groupGen.Load()
-			if err := srv.Reload(); err != nil {
+			if err := srv.ReloadFromSignal(); err != nil {
 				log.Printf("reload: %v", err)
-			}
-			if store.groupGen.Load() != gen {
-				srv.DropConnections(nil)
 			}
 		}
 	}
@@ -144,7 +158,9 @@ func loadConfig(path string) (*config.Config, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 	}
-	tightenConfigMode(path)
+	if err := tightenConfigMode(path); err != nil {
+		return nil, err
+	}
 	return config.Load(path)
 }
 
@@ -177,19 +193,25 @@ func hashSavedPasswords(path string, c *config.Config) {
 // tightenConfigMode makes the config file readable by its owner only, as resecon creates it: it
 // holds RADIUS and proxy passwords in clear and the hashes of the others, and a file rewritten by
 // hand (sudo vim, a copy) may come back readable by everyone.
-func tightenConfigMode(path string) {
+func tightenConfigMode(path string) error {
 	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm()&0o077 == 0 {
-		return
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular config file", path)
+	}
+	if fi.Mode().Perm()&0o077 == 0 {
+		return nil
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
-		return
+		return fmt.Errorf("%s must be private and owned by the daemon user", path)
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
-		log.Printf("config: %s can be read by other users (mode %v), and making it private failed: %v", path, fi.Mode().Perm(), err)
-		return
+		return fmt.Errorf("make config private: %w", err)
 	}
-	log.Printf("config: %s could be read by other users (mode %v): made it readable by its owner only", path, fi.Mode().Perm())
+	log.Printf("config: made %s readable by its owner only", path)
+	return nil
 }
 
 // loadAPISection reads only the [api] section of the config file, with the same owner check as
@@ -199,6 +221,9 @@ func loadAPISection(path string) (*config.API, error) {
 		if err := service.CheckRootOnly(path); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
+	}
+	if err := tightenConfigMode(path); err != nil {
+		return nil, err
 	}
 	return config.LoadAPI(path)
 }
@@ -235,7 +260,9 @@ type configStore struct {
 	socket string
 	group  string
 	// groupGen changes with group (see api.Server.SocketGroupGen)
-	groupGen atomic.Uint64
+	groupGen  atomic.Uint64
+	rootOnly  atomic.Bool
+	activated bool
 
 	mu  sync.Mutex
 	cfg *config.Config
@@ -250,33 +277,79 @@ func (s *configStore) reload() error {
 	if err != nil {
 		return err
 	}
+	if s.cfg.API.Managed && !c.API.Managed {
+		return fmt.Errorf("restart the service to disable managed mode")
+	}
+	if c.API.Managed && !s.activated && (os.Geteuid() != 0 || s.socket != api.SystemSocket) {
+		return fmt.Errorf("managed mode requires the system daemon and the default socket")
+	}
+	if err := s.applySocketGroup(c); err != nil {
+		return err
+	}
 	hashSavedPasswords(s.path, c)
 	s.cfg = c
 	s.m.Apply(c)
-	s.applySocketGroup(c)
 	log.Printf("config reloaded")
 	return nil
 }
 
-// applySocketGroup gives the socket the group of the [api] section of c, if it changed.
-func (s *configStore) applySocketGroup(c *config.Config) {
-	if s.socket == "" {
-		return
+func (s *configStore) managed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.API.Managed
+}
+
+// launchd owns this socket. A changed config alone cannot change its group.
+func checkActivatedGroup(group string) error {
+	fi, err := os.Lstat(api.SystemSocket)
+	if err != nil {
+		return err
 	}
-	group := c.API.Group
-	if group == "" {
-		group = defaultAPIGroup()
+	g, err := user.LookupGroup(group)
+	if err != nil {
+		return fmt.Errorf("launchd socket group: %w", err)
 	}
-	if group == s.group {
-		return
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || fi.Mode().Type() != os.ModeSocket || st.Uid != 0 || fi.Mode().Perm() != 0660 || strconv.Itoa(int(st.Gid)) != g.Gid {
+		return fmt.Errorf("launchd socket permissions do not match the configuration: run sudo resecon service install")
 	}
-	if err := api.SetSocketGroup(s.socket, group); err != nil {
-		log.Printf("socket group %q: %v (unchanged)", group, err)
-		return
+	return nil
+}
+
+// Revoke old connections even if the group lookup or chmod fails. Keep the
+// previous profiles and limit access to root until a successful reload.
+func (s *configStore) applySocketGroup(c *config.Config) error {
+	if s.socket == "" && !s.activated {
+		return nil
 	}
-	s.group = group
-	s.groupGen.Add(1)
-	log.Printf("socket group is now %q", group)
+	group, err := socketGroup(s.path, c, nil)
+	if err != nil {
+		return err
+	}
+	if group == s.group && !s.rootOnly.Load() && !s.activated && !c.API.Managed {
+		return nil
+	}
+	if s.activated {
+		err = checkActivatedGroup(group)
+	} else {
+		err = api.SetSocketGroup(s.socket, group)
+	}
+	if err != nil {
+		s.rootOnly.Store(true)
+		s.groupGen.Add(1)
+		if !s.activated {
+			if restrictErr := api.SetSocketGroup(s.socket, ""); restrictErr != nil {
+				log.Printf("restrict socket: %v (API restricted to root)", restrictErr)
+			}
+		}
+		return fmt.Errorf("socket group %q: %w (API restricted to root)", group, err)
+	}
+	if group != s.group || s.rootOnly.Load() || c.API.Managed {
+		s.group = group
+		s.rootOnly.Store(false)
+		s.groupGen.Add(1)
+	}
+	return nil
 }
 
 // Profiles はパスワードを伏せた接続設定の一覧 (API で返す)。
@@ -295,9 +368,17 @@ func (s *configStore) Profiles() []config.Profile {
 func (s *configStore) update(f func(c *config.Config) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.cfg.API.Managed || s.rootOnly.Load() {
+		return config.ErrProfilesLocked
+	}
 	next, err := loadConfig(s.path)
 	if err != nil {
 		return i18n.Errorf("cfg.fileError", err)
+	}
+	// Do not let a request authorized under the old policy implicitly
+	// reload a different access policy from disk.
+	if next.API != s.cfg.API {
+		return fmt.Errorf("API policy changed: reload the daemon first")
 	}
 	if err := f(next); err != nil {
 		return err
@@ -313,7 +394,6 @@ func (s *configStore) update(f func(c *config.Config) error) error {
 	}
 	s.cfg = next
 	s.m.Apply(next)
-	s.applySocketGroup(next)
 	return nil
 }
 

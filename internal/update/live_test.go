@@ -25,7 +25,11 @@ func TestLiveRelease(t *testing.T) {
 		return
 	}
 	dir := t.TempDir()
-	zipPath, err := Download(context.Background(), rel.Asset, dir, "resecon-test", nil)
+	asset, err := SignedAsset(context.Background(), rel, "resecon-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zipPath, err := Download(context.Background(), asset, dir, "resecon-test", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

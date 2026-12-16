@@ -23,7 +23,8 @@ type Options struct {
 	Config     string // 設定ファイル
 	// Group may use the system daemon's socket ([api] group of the config file). macOS: launchd
 	// creates the socket, with this group ("" = admin). Linux: the daemon reads it from the file.
-	Group string
+	Group   string
+	Managed bool // Require a managed config on every start, even after file replacement.
 }
 
 // Executable は登録に使う resecon のパスを返す。

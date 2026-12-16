@@ -97,6 +97,10 @@ macOS VMs have no hardware OpenGL, so `dev/macgui/build.sh` builds a test versio
 
 `click X Y [move]` clicks or moves the pointer (coordinates in points), `wins resecon` lists the windows, `screencapture -x` takes a screenshot. Start the VM with a display: `tart run --vnc-experimental client-mac` (`--no-graphics` has none).
 
+## Local diagnostics
+
+Production builds exclude direct VPN diagnostics. For development on an isolated test machine, build with `go build -tags resecon_debug -o dist/resecon-debug ./cmd/resecon`. See `dist/resecon-debug debug dump -help` or `debug socks -help`. Use `-ask-password` for a prompt. RADIUS also requires `-cert-sha256`. Do not distribute diagnostic builds. Captures contain private traffic.
+
 ## Releasing
 
 Releases are built by [`.github/workflows/release.yml`](../.github/workflows/release.yml) from a tag. Tags ending in `-rc.N` are published as pre-releases, which the in-app updater ignores.
@@ -116,7 +120,7 @@ Releases are built by [`.github/workflows/release.yml`](../.github/workflows/rel
    gh workflow run Release --repo Igoatyouu/resecon --ref v1.2.3 -f tag=v1.2.3
    ```
 
-5. Once releases are signed (a release key in [`internal/update/sign.go`](../internal/update/sign.go)), sign it on your computer when the workflow is done. Apps that carry the key do not offer the release before:
+5. The workflow leaves a draft. Review the tag and run the [signing script](updates.md#signed-releases) from a trusted checkout. It **publishes** the draft once the checks and signature upload succeed. Append `--keep-draft` to sign and test first, then run again without the flag to publish.
 
    ```sh
    packaging/release/sign-release.sh v1.2.3
@@ -126,7 +130,7 @@ Releases are built by [`.github/workflows/release.yml`](../.github/workflows/rel
 
 Before building, the workflow runs [govulncheck](https://go.dev/doc/security/vuln/) on what it ships, with the Go version it builds with (the latest patch release of Go 1.27): a known vulnerability reachable from the code stops the release. [`vulncheck.yml`](../.github/workflows/vulncheck.yml) runs the same check every week.
 
-For a release that is not a pre-release, the workflow also writes the Homebrew cask and formula of that version to [Igoatyouu/homebrew-tap](https://github.com/Igoatyouu/homebrew-tap), with [`packaging/homebrew/generate.sh`](../packaging/homebrew/generate.sh). It pushes with the deploy key stored in the `HOMEBREW_TAP_DEPLOY_KEY` secret; without the secret, the tap is left unchanged and the workflow prints a warning. Change the recipes in `generate.sh`, never in the tap.
+After stable publication, the [Homebrew workflow](../.github/workflows/homebrew.yml) verifies the signed checksums and all three archives, then writes the Homebrew cask and formula of that version to [Igoatyouu/homebrew-tap](https://github.com/Igoatyouu/homebrew-tap), with [`packaging/homebrew/generate.sh`](../packaging/homebrew/generate.sh). It pushes with the deploy key stored in the `HOMEBREW_TAP_DEPLOY_KEY` secret; without the secret, the tap is left unchanged and the workflow prints a warning. Change the recipes in `generate.sh`, never in the tap.
 
 To check the recipes locally:
 

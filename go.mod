@@ -1,6 +1,8 @@
 module github.com/Igoatyouu/resecon
 
-go 1.26.5
+go 1.26.12
+
+toolchain go1.27.5
 
 require (
 	fyne.io/fyne/v2 v2.8.1
@@ -9,6 +11,7 @@ require (
 	github.com/vishvananda/netlink v1.3.1
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	gvisor.dev/gvisor v0.0.0-20261005053113-a1873cad2d51
 )
 

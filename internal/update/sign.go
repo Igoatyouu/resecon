@@ -17,16 +17,11 @@ import (
 // The private key never goes to GitHub, so someone who takes over the repository or the account
 // cannot publish an update the app installs.
 //
-// While the list is empty, releases are not signed and the app checks only the checksum GitHub
-// publishes. Add a key here, and the versions built from then on install only signed updates: keep
-// a second, offline key in the list to be able to replace the first one.
+// An empty list disables installation. Keep a second key offline for rotation.
 var publicKeys = []string{
 	"lDx68vswEc9UBaCPl4cWD/2IH1g2+ce6cX13K3VI67k=", // main key - 2026-12-02
 	"QsgizGMPI5rcmJxWjEcJBSZTaDrWLvcHsT3IN+6XnIk=", // backup key, keep offline
 }
-
-// SignatureRequired reports whether this build installs only signed releases.
-func SignatureRequired() bool { return len(publicKeys) > 0 }
 
 // sumsName and sigName are the release assets with the checksums and their signature.
 const (
@@ -53,13 +48,17 @@ func VerifySums(sums, sig []byte, keys []string) error {
 
 // SumFor returns the SHA-256 (hex) that sums, in the format of sha256sum, lists for file name.
 func SumFor(sums []byte, name string) (string, bool) {
+	var digest string
 	for _, line := range strings.Split(string(sums), "\n") {
 		f := strings.Fields(line)
-		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == name && digestRe.MatchString("sha256:"+f[0]) {
-			return f[0], true
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == name {
+			if digest != "" || !digestRe.MatchString("sha256:"+f[0]) {
+				return "", false
+			}
+			digest = f[0]
 		}
 	}
-	return "", false
+	return digest, digest != ""
 }
 
 // SignedAsset checks the signature of the release's checksums and returns its archive with the

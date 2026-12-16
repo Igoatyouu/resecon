@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -189,5 +191,82 @@ func TestChmodNoFollowLeavesTheTargetAlone(t *testing.T) {
 	}
 	if fi, _ := os.Stat(target); fi.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v, want 0640", fi.Mode().Perm())
+	}
+}
+
+func TestManagedAdministration(t *testing.T) {
+	s := &Server{Managed: func() bool { return true }, Reload: func() error { t.Fatal("unprivileged reload"); return nil }}
+	for _, h := range []http.HandlerFunc{s.reload, s.shutdown} {
+		w := httptest.NewRecorder()
+		h(w, httptest.NewRequest(http.MethodPost, "/", nil))
+		if w.Code != http.StatusForbidden {
+			t.Errorf("missing peer credentials: %d", w.Code)
+		}
+	}
+}
+
+func TestUnixPeerOwner(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rsc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "sock")
+	ln, err := Listen(sock, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	conn, err := ln.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if peerIsRoot(conn) != (os.Geteuid() == 0) {
+		t.Error("wrong peer identity")
+	}
+}
+
+func TestRevokedRequestIsRejected(t *testing.T) {
+	s := Server{SocketGroupGen: func() uint64 { return 2 }}
+	r := httptest.NewRequest(http.MethodPost, "/v1/reload", nil)
+	r = r.WithContext(context.WithValue(r.Context(), generationKey{}, uint64(1)))
+	w := httptest.NewRecorder()
+	s.guard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("old connection reached handler") })).ServeHTTP(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status %d", w.Code)
+	}
+}
+
+func TestListenPreservesUnrelatedFile(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rsc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "control")
+	if err := os.WriteFile(path, []byte("existing"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ln, err := Listen(path, ""); err == nil {
+		ln.Close()
+		t.Fatal("replaced a regular file")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "existing" {
+		t.Fatal("lost file")
+	}
+}
+
+func TestRootOnlyRejectsUnidentifiedPeer(t *testing.T) {
+	s := Server{RootOnly: func() bool { return true }}
+	w := httptest.NewRecorder()
+	s.guard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Fatal("allowed unidentified peer") })).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/status", nil))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status %d", w.Code)
 	}
 }

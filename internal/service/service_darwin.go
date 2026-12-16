@@ -90,7 +90,7 @@ func Install(o Options) (string, error) {
 	<key>StandardErrorPath</key><string>%s</string>
 </dict>
 </plist>
-`, Label, o.Executable, o.Config, logPath(o.User), logPath(o.User))
+`, Label, html.EscapeString(o.Executable), html.EscapeString(o.Config), html.EscapeString(logPath(o.User)), html.EscapeString(logPath(o.User)))
 	} else {
 		group := o.Group
 		if group == "" {
@@ -104,7 +104,7 @@ func Install(o Options) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("socket group %s: %w", group, err)
 		}
-		plist = systemPlist(o.Executable, o.Config, logPath(false), gid)
+		plist = systemPlist(o.Executable, o.Config, logPath(false), gid, o.Managed)
 	}
 	path := plistPath(o.User)
 	bootout(o.User) // 登録済みなら一旦外す
@@ -121,7 +121,11 @@ func Install(o Options) (string, error) {
 // 最初の接続 (GUI の起動や resecon コマンド) でデーモンを起動する。API で停止されたデーモンは
 // そのまま終了し (KeepAlive なし)、次の接続でまた起動される。
 // ソケットは root:gid、0660 (SockPathMode は 10 進数で書く)。
-func systemPlist(exe, config, log string, gid int) string {
+func systemPlist(exe, config, log string, gid int, managed bool) string {
+	policy := ""
+	if managed {
+		policy = "\n\t\t<string>-managed</string>"
+	}
 	e := html.EscapeString
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -131,7 +135,7 @@ func systemPlist(exe, config, log string, gid int) string {
 	<key>ProgramArguments</key>
 	<array>
 		<string>%s</string>
-		<string>daemon</string>
+		<string>daemon</string>%s
 		<string>-config</string>
 		<string>%s</string>
 	</array>
@@ -149,7 +153,7 @@ func systemPlist(exe, config, log string, gid int) string {
 	<key>StandardErrorPath</key><string>%s</string>
 </dict>
 </plist>
-`, Label, e(exe), e(config), SocketName, api.SystemSocket, gid, 0o660, e(log), e(log))
+`, Label, e(exe), policy, e(config), SocketName, api.SystemSocket, gid, 0o660, e(log), e(log))
 }
 
 // OnDemand は登録済みのシステムデーモンが、ソケットでの起動 (常駐しない) かを返す。

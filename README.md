@@ -13,7 +13,7 @@ resecon connects to a SoftEther VPN Server (4.x and 5.x) either as a **virtual n
 
 - **Two connection modes**: a virtual network interface (`nic`: TAP on Linux, utun on macOS) or a userspace TCP/IP stack exposed as a SOCKS5 proxy (`socks`)
 - **Authentication**: password, RADIUS / NT domain, anonymous
-- **Routing**: applies the routes and DNS domains pushed by the hub, adds your own routes, can send all traffic through the VPN
+- **Routing**: filters hub routes and uses VPN DNS when enabled, adds your own routes, can send all traffic through the VPN
 - **Port forwarding** to hosts behind the VPN, in both modes, for apps without SOCKS support such as RDP clients
 - **Static addresses** for hubs without a DHCP server
 - **HTTP proxy** support to reach the VPN server
@@ -23,6 +23,10 @@ resecon connects to a SoftEther VPN Server (4.x and 5.x) either as a **virtual n
 - **In-app updates** on macOS, from this repository's releases only
 
 ## Installation
+
+**Company deployment** — Use the [managed configuration and rollout checklist](docs/managed.md) with resecon 0.6.2 or later.
+
+For manual installation, download `SHA256SUMS` and `SHA256SUMS.sig` alongside the zip. [Verify the signature and the archive](docs/updates.md#verifying-a-download) before extracting or using `sudo`. Stop if anything is missing or fails verification.
 
 ### macOS
 
@@ -42,13 +46,8 @@ The last command registers the VPN daemon and asks for your password. It registe
 #### From the release
 
 1. Download `resecon-<version>-macos-arm64.zip` from the [latest release](https://github.com/Igoatyouu/resecon/releases/latest).
-2. Double-click the zip to extract it, and move `resecon.app` to `/Applications`.
-3. resecon is not notarized by Apple. The first time, right-click `resecon.app` in Finder and choose **Open**. Or run:
-
-   ```sh
-   xattr -dr com.apple.quarantine /Applications/resecon.app
-   ```
-
+2. Verify the archive as described above, extract it and move `resecon.app` to `/Applications`.
+3. The app is signed ad hoc and lacks Apple notarization. If Gatekeeper blocks it, keep the protection enabled and use a build approved by your IT team.
 4. Register the VPN daemon. It asks for your password:
 
    ```sh
@@ -79,12 +78,11 @@ sudo "$(brew --prefix)/bin/resecon" service install
 
 #### From the release
 
-1. Download the archive for your CPU from the [latest release](https://github.com/Igoatyouu/resecon/releases/latest) and install the binary. For example, for version 0.5.1 on `amd64`:
+1. Download the archive for your CPU from the [latest release](https://github.com/Igoatyouu/resecon/releases/latest). Verify it as described above. In a new private directory, use the actual version and CPU for your download.
 
    ```sh
-   VERSION=v0.5.1 ARCH=amd64
-   curl -LO https://github.com/Igoatyouu/resecon/releases/download/$VERSION/resecon-$VERSION-linux-$ARCH.zip
-   unzip resecon-$VERSION-linux-$ARCH.zip resecon
+   VERSION=vX.Y.Z ARCH=amd64
+   unzip "resecon-$VERSION-linux-$ARCH.zip" resecon
    sudo install -m 755 resecon /usr/local/bin/resecon
    ```
 
@@ -103,7 +101,7 @@ The tray app is not part of the Linux release. [Build it from source](docs/devel
 ### macOS
 
 1. Open **resecon** from Launchpad. The connection manager opens.
-2. Click **New**. Fill in the server (`host:port`), the virtual hub, your user name and password. Tick **RADIUS / NT domain authentication** if your account uses it.
+2. Click **New**. Fill in the server (`host:port`), the virtual hub, and your user name. New profiles prompt for the password at connection time. Tick **RADIUS / NT domain authentication** if your account uses it.
 3. Choose the mode: **NIC** to reach the VPN from every app, **SOCKS** for a local proxy only. Click **Save**.
 4. Double-click the profile to connect. The menu bar icon turns green while a profile is connected.
 
@@ -121,7 +119,7 @@ The tray app is not part of the Linux release. [Build it from source](docs/devel
    server = "vpn.example.com:443"
    hub = "VPN"
    user = "alice"
-   password = "secret"
+   ask_password = true
    mode = "nic"
    ```
 

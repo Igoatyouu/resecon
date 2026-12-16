@@ -276,3 +276,11 @@ func TestOpenEditorFollowsATrust(t *testing.T) {
 		t.Errorf("saved %+v", p)
 	}
 }
+
+func TestNewProfileDoesNotStorePasswordByDefault(t *testing.T) {
+	g, _, _ := newTestGUI(t)
+	e := newProfileEditor(g, nil)
+	if !e.askPassword.Checked || !e.password.Disabled() || !e.autoConnect.Disabled() {
+		t.Error("new profile saves credentials by default")
+	}
+}

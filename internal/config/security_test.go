@@ -281,3 +281,77 @@ func TestLoadAPIDespiteABadProfile(t *testing.T) {
 		t.Error("LoadAPI read a broken file")
 	}
 }
+
+func TestManagedFile(t *testing.T) {
+	base := "[api]\nmanaged=true\ngroup='vpn-users'\n[[profile]]\nname='test'\nserver='vpn'\nuser='alice'\nhub='h'\nmode='nic'\nask_password=true\ncert_sha256='" + strings.Repeat("12", 32) + "'\n"
+	path := t.TempDir() + "/config.toml"
+	load := func(body string) (*Config, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return Load(path)
+	}
+	for _, s := range []string{base, base + "[profile.nic]\ndns=true\ndns_domains=['corp.example']\n", strings.Replace(base, "'nic'", "'socks'", 1) + "[profile.socks]\nusername='local'\npassword='example'\n"} {
+		c, err := load(s)
+		if err != nil || !c.API.LockProfiles {
+			t.Errorf("expected locked configuration, got %v", err)
+		}
+	}
+	for name, body := range map[string]string{
+		"group":            strings.Replace(base, "vpn-users", "", 1),
+		"typo":             strings.Replace(base, "managed", "managd", 1),
+		"password":         base + "password='secret'\n",
+		"proxy":            base + "proxy='http://me:secret@proxy:80'\n",
+		"unverified":       base + "insecure_skip_verify=true\n",
+		"auto":             strings.Replace(base, "ask_password=true", "ask_password=false", 1),
+		"bad pin":          strings.Replace(base, strings.Repeat("12", 32), "123", 1),
+		"socks":            strings.Replace(base, "'nic'", "'socks'", 1),
+		"remote socks":     strings.Replace(base, "'nic'", "'socks'", 1) + "[profile.socks]\nusername='me'\npassword='secret'\nallow_remote=true\nlisten='0.0.0.0:1080'\n",
+		"forward":          base + "[[profile.forward]]\nlisten='127.0.0.1:1433'\ntarget='db:1433'\n",
+		"dns":              base + "[profile.nic]\ndns=true\n",
+		"public":           base + "[profile.nic]\naccept_public_routes=true\n",
+		"full without dns": base + "[profile.nic]\ndefault_gateway=true\n",
+		"unknown":          base + "[profile.nic]\ndnss=true\n",
+	} {
+		if _, err := load(body); err == nil || strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: unsafe config or error: %v", name, err)
+		}
+	}
+}
+
+func TestSocksCredentialsMustBeComplete(t *testing.T) {
+	p := Profile{Name: "x", Server: "vpn", User: "a", Hub: "h", Mode: ModeSocks, Socks: Socks{Username: "local"}}
+	if err := p.CheckListeners(); err == nil {
+		t.Error("empty SOCKS5 password accepted")
+	}
+}
+
+func TestMissingConfigCannotResetPolicy(t *testing.T) {
+	path := t.TempDir() + "/missing"
+	if _, err := Load(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, err := LoadAPI(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("LoadAPI: %v", err)
+	}
+}
+
+func TestManagedTemplate(t *testing.T) {
+	file := "../../packaging/managed/config.toml.example"
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(file); err == nil {
+		t.Fatal("placeholder pin accepted")
+	}
+	path := t.TempDir() + "/config.toml"
+	if err := os.WriteFile(path, []byte(strings.Replace(string(b), "REPLACE_WITH_VERIFIED_SHA256", strings.Repeat("12", 32), 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(path)
+	if err != nil || !c.API.Managed || !c.API.LockProfiles || len(c.Profiles) != 1 || !c.Profiles[0].Managed {
+		t.Fatalf("invalid managed example: %v", err)
+	}
+}

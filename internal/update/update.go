@@ -291,13 +291,17 @@ func ExtractApp(zipPath, dest string) (string, error) {
 	}
 	defer zr.Close()
 	found := false
+	var total uint64
+	if len(zr.File) > 4096 {
+		return "", errors.New("update: too many archive entries")
+	}
 	for _, f := range zr.File {
 		name := f.Name
 		if name != AppName+"/" && !strings.HasPrefix(name, AppName+"/") {
 			continue
 		}
 		clean := path.Clean(name)
-		if strings.HasPrefix(name, "/") || strings.Contains(name, `\`) || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") {
+		if strings.TrimSuffix(name, "/") != clean || strings.Contains(name, "\\") || (clean != AppName && !strings.HasPrefix(clean, AppName+"/")) {
 			return "", fmt.Errorf("update: unsafe path %q in the archive", name)
 		}
 		mode := f.Mode()
@@ -308,6 +312,10 @@ func ExtractApp(zipPath, dest string) (string, error) {
 				return "", err
 			}
 		case mode.IsRegular():
+			if strings.HasSuffix(name, "/") || f.UncompressedSize64 > maxAssetSize-total {
+				return "", errors.New("update: invalid or oversized app archive")
+			}
+			total += f.UncompressedSize64
 			if err := extractFile(f, target, mode.Perm()&0o755|0o600); err != nil {
 				return "", err
 			}

@@ -134,3 +134,10 @@ func TestSignedAsset(t *testing.T) {
 		t.Error("accepted an unsigned release")
 	}
 }
+
+func TestAmbiguousManifestRejected(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	if _, ok := SumFor(append(testSums(sum), testSums(sum)...), zipName); ok {
+		t.Fatal("duplicate archive accepted")
+	}
+}

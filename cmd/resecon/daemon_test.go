@@ -440,3 +440,86 @@ func TestHashSavedPasswordsKeepsTheConfigWhenTheFileCannotBeWritten(t *testing.T
 		t.Errorf("not hashed once the file can be written: %+v", p.Socks)
 	}
 }
+
+func TestGroupFailureDoesNotPublishProfiles(t *testing.T) {
+	s, path := newStore(t, "[api]\ngroup='old'\n")
+	s.socket, s.group = filepath.Join(t.TempDir(), "missing.sock"), "old"
+	next := "[api]\ngroup='new'\n[[profile]]\nname='new'\nserver='vpn'\nhub='h'\nuser='u'\npassword='secret'\n"
+	if err := os.WriteFile(path, []byte(next), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reload(); err == nil {
+		t.Error("reload reported success")
+	}
+	if !s.rootOnly.Load() || s.groupGen.Load() == 0 {
+		t.Fatal("old group still authorized")
+	}
+	if err := s.DeleteProfile("new"); err == nil {
+		t.Error("write accepted under previous permissions")
+	}
+	if len(s.Profiles()) != 0 || len(s.m.Status()) != 0 {
+		t.Error("uncommitted profiles became visible")
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != next {
+		t.Fatal("rewrote file before applying access policy")
+	}
+}
+
+func TestLockedStoreRejectsMissingFile(t *testing.T) {
+	s, path := newStore(t, "[api]\nlock_profiles=true\n")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reload(); err == nil {
+		t.Error("missing config unlocked on reload")
+	}
+	if err := s.PutProfile("", config.Profile{Name: "new", Server: "vpn", Hub: "h", User: "u"}); err == nil {
+		t.Error("missing file unlocked the API")
+	}
+}
+
+func TestManagedStoreRefusesReorderingAndPolicyDowngrade(t *testing.T) {
+	s, path := newStore(t, "[api]\nmanaged=true\ngroup='vpn-users'\n[[profile]]\nname='a'\nserver='vpn'\nhub='h'\nuser='u'\nask_password=true\nmode='nic'\ncert_sha256='"+strings.Repeat("12", 32)+"'\n")
+	if err := s.MoveProfile("a", 0); !errors.Is(err, config.ErrProfilesLocked) {
+		t.Errorf("reorder: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("[api]\ngroup='vpn-users'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reload(); err == nil {
+		t.Error("managed mode silently disabled")
+	}
+	if err := s.PutProfile("", config.Profile{Name: "new", Server: "vpn", Hub: "h", User: "u"}); !errors.Is(err, config.ErrProfilesLocked) {
+		t.Errorf("saved after downgrade: %v", err)
+	}
+}
+
+func TestServiceConfigPreflight(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, body := range []string{"[api]\nmanaged=true\ngroup='vpn-users'\n", "[api]\nmanaged=true\ngroup='vpn-users'\n[[profile]]\nname='bad'\n", "[api]\nmanagd=true\n"} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := servicePolicy(path, true, false); err == nil {
+			t.Error("allowed invalid user service")
+		}
+	}
+	if _, err := servicePolicy(path, false, false); err == nil {
+		t.Error("accepted invalid policy")
+	}
+}
+
+func TestManagedStartupRequiresPolicy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	for _, body := range []string{"", "[api]\nmanaged=false\n", "[api]\nmanaged=true\n", "[api\n"} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := servicePolicy(path, false, true); err == nil {
+			t.Fatal("accepted invalid managed policy")
+		}
+		if err := runDaemon([]string{"-managed", "-config", path}); err == nil {
+			t.Fatal("daemon started without a valid managed policy")
+		}
+	}
+}

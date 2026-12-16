@@ -11,6 +11,7 @@ func TestSystemUnitIsHardened(t *testing.T) {
 		`ExecStart="/usr/local/libexec/resecon/resecon" daemon -config "/etc/resecon/config.toml"`,
 		"CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_CHOWN",
 		"NoNewPrivileges=yes",
+		"UMask=0077",
 		"ProtectSystem=strict",
 		`ReadWritePaths="-/etc/resecon" /run`,
 		"RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK",
@@ -32,5 +33,11 @@ func TestSystemUnitIsHardened(t *testing.T) {
 	}
 	if !hasControl("/etc/x\nExecStartPre=/bin/sh") || hasControl("/etc/resecon/config.toml") {
 		t.Error("hasControl")
+	}
+}
+
+func TestManagedUnitRequiresPolicy(t *testing.T) {
+	if !strings.Contains(unitFile(Options{Managed: true}), " daemon -managed -config ") {
+		t.Error("missing managed startup guard")
 	}
 }

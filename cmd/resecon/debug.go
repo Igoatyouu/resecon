@@ -1,3 +1,5 @@
+//go:build resecon_debug
+
 package main
 
 import (
@@ -11,11 +13,11 @@ import (
 	"log"
 	"net"
 	"net/netip"
-	"net/url"
 	"os"
 	"os/signal"
 	"time"
 
+	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/proto"
 	"github.com/Igoatyouu/resecon/internal/transport"
 )
@@ -36,54 +38,70 @@ func runDebug(args []string) error {
 
 // connFlags は接続に関する共通フラグ。
 type connFlags struct {
-	server, hub, user, pass, proxy *string
-	insecure, radius               *bool
+	server, hub, user, pin, proxy *string
+	ask, radius                   *bool
 }
 
 func addConnFlags(fs *flag.FlagSet) *connFlags {
 	return &connFlags{
-		server:   fs.String("server", "", "VPN server host:port"),
-		hub:      fs.String("hub", "VPN", "virtual hub name"),
-		user:     fs.String("user", "", "user name"),
-		pass:     fs.String("pass", "", "password (empty = anonymous)"),
-		proxy:    fs.String("proxy", "", "HTTP proxy URL"),
-		insecure: fs.Bool("insecure", false, "do not verify the server certificate"),
-		radius:   fs.Bool("radius", false, "RADIUS / NT domain authentication (plain password)"),
+		server: fs.String("server", "", "VPN server host:port"),
+		hub:    fs.String("hub", "VPN", "virtual hub name"),
+		user:   fs.String("user", "", "user name"),
+		ask:    fs.Bool("ask-password", false, "read the VPN password from the terminal or stdin"),
+		proxy:  fs.String("proxy", "", "HTTP proxy URL"),
+		pin:    fs.String("cert-sha256", "", "verified certificate fingerprint (required for RADIUS)"),
+		radius: fs.Bool("radius", false, "RADIUS / NT domain authentication (plain password)"),
 	}
 }
 
+func (cf *connFlags) options() (transport.Options, error) {
+	p := config.Profile{Name: "diagnostics", Server: *cf.server, Hub: *cf.hub, User: *cf.user, CertSHA256: *cf.pin, Proxy: *cf.proxy}
+	if err := p.Normalize(); err != nil {
+		return transport.Options{}, err
+	}
+	if u := p.ProxyURL(); u != nil && u.User != nil {
+		return transport.Options{}, errors.New("diagnostics do not accept proxy credentials")
+	}
+	if *cf.radius && p.CertSHA256 == "" {
+		return transport.Options{}, transport.ErrPinRequired
+	}
+	return transport.Options{Server: p.Server, Proxy: p.ProxyURL(), PinSHA256: p.CertSHA256, RequirePin: *cf.radius}, nil
+}
+
 func (cf *connFlags) connect(ctx context.Context) (*proto.Session, error) {
-	opts := transport.Options{Server: *cf.server, InsecureSkipVerify: *cf.insecure}
-	if *cf.proxy != "" {
-		u, err := url.Parse(*cf.proxy)
+	opts, err := cf.options()
+	if err != nil {
+		return nil, err
+	}
+	login := proto.LoginConfig{Hub: *cf.hub, Username: *cf.user, AuthType: proto.AuthAnonymous}
+	if *cf.ask || *cf.radius {
+		login.Password, err = readSecret("VPN password: ")
 		if err != nil {
 			return nil, err
 		}
-		opts.Proxy = u
+		if login.Password == "" {
+			return nil, errors.New("empty password")
+		}
+		login.AuthType = proto.AuthPassword
+		if *cf.radius {
+			login.AuthType = proto.AuthPlainPassword
+		}
 	}
 	conn, err := transport.Dial(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
 	log.Printf("TLS connected: %s (cert sha256=%s)", conn.RemoteAddr(), transport.CertFingerprint(conn.ConnectionState()))
-
-	pass := *cf.pass
-	login := proto.LoginConfig{Hub: *cf.hub, Username: *cf.user, Password: pass, AuthType: proto.AuthPassword}
-	if pass == "" {
-		login.AuthType = proto.AuthAnonymous
-	} else if *cf.radius {
-		login.AuthType = proto.AuthPlainPassword
-	}
 	sess, hello, err := proto.Handshake(conn, login)
 	if err != nil {
 		conn.Close()
 		return nil, err
 	}
 	w := sess.Welcome
-	log.Printf("server: %s ver=%d build=%d", hello.Server, hello.Version, hello.Build)
-	log.Printf("session: %s / %s max_connection=%d timeout=%s", w.SessionName, w.ConnectionName, w.MaxConnection, w.Timeout)
+	log.Printf("server: %q ver=%d build=%d", hello.Server, hello.Version, hello.Build)
+	log.Printf("session: %q / %q max_connection=%d timeout=%s", w.SessionName, w.ConnectionName, w.MaxConnection, w.Timeout)
 	if w.Message != "" {
-		log.Printf("server message: %s", w.Message)
+		log.Printf("server message: %q", w.Message)
 	}
 	return sess, nil
 }
@@ -107,7 +125,7 @@ func runDump(args []string) error {
 
 	var pw *pcapWriter
 	if *pcapPath != "" {
-		f, err := os.Create(*pcapPath)
+		f, err := os.OpenFile(*pcapPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}

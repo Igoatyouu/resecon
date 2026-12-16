@@ -42,9 +42,8 @@ name = "office"
 server = "vpn.example.com:443"
 hub = "VPN"
 user = "alice"
-password = "secret"
+ask_password = true
 mode = "nic"
-auto_connect = true
 cert_sha256 = "0e84ded0c1d6a0b8f6e7a3b1a1c4d6f1e3b2a5c7d9e8f0a1b2c3d4e5f6a7b8c9"
 
 [profile.nic]
@@ -149,7 +148,7 @@ These settings apply to `nic` mode.
 
 | Setting | What resecon does |
 |---|---|
-| Nothing set, and the hub pushes DNS servers and domains | Names in those domains are resolved by the VPN DNS servers; everything else by your usual DNS. A pushed domain that is a public suffix (`com`, `co.uk`, `github.io`) is ignored; names outside the public DNS, such as `corp`, `lan` or `home.arpa`, are used |
+| `dns = false` or omitted | Leaves the system resolver alone, including when DHCP supplies domains. Enable DNS explicitly for internal names. |
 | `dns = true` | Uses the VPN DNS servers for `dns_domains`, or for the domains the hub pushes if `dns_domains` is empty |
 | `dns = true` and `default_gateway = true` | Uses the VPN DNS servers for every name |
 
@@ -161,9 +160,9 @@ dns_domains = ["corp.example", "lab.corp.example"]
 
 Domains must be plain host names. resecon configures DNS through `scutil` on macOS and `resolvectl` (systemd-resolved) on Linux.
 
-If the DNS servers cannot be set (no `resolvectl` on Linux, for example), names under those domains are resolved by your usual DNS servers. Without `default_gateway`, the profile connects anyway and shows a **Warning** in its status (in the app, the menu and `resecon status`); with `default_gateway`, the connection fails (see [Routes](#routes-and-the-default-gateway)).
+If the DNS servers cannot be set (no `resolvectl` on Linux, for example), names under those domains are resolved by your usual DNS servers. For personal profiles without `default_gateway`, the profile connects anyway and shows a **Warning** in its status (in the app, the menu and `resecon status`); with `default_gateway`, the connection fails (see [Routes](#routes-and-the-default-gateway)).
 
-A domain pushed by the hub sends every lookup under it to the hub's DNS servers, even when `dns` is off: so a pushed domain is used only if it is a plain host name and not a public suffix, under which anyone can register names. Names outside the public DNS (`corp`, `lan`, `internal`, `home.arpa`) are fine. Ignored domains are listed in the log.
+With VPN DNS enabled, a pushed domain can send every lookup under it to the hub. resecon filters invalid names and public suffixes. Private suffixes such as `corp`, `lan` and `home.arpa` are allowed. Managed mode ignores all pushed domains.
 
 Any other domain the hub pushes is used, including a public one such as `example.com`: lookups of names under it then go to the hub's DNS servers, which can answer what they like (HTTPS still checks certificates). To use only the domains you chose, set `dns_domains`: they replace the pushed ones.
 
@@ -246,13 +245,11 @@ Comparing the fingerprint is the step that matters: if someone was between you a
 
 `insecure_skip_verify = true` turns the check off. Anyone between you and the server could then pretend to be it: read your traffic and connect to the VPN as you. It has no effect on RADIUS profiles, which need a pinned certificate. Use it for tests only. The app asks before turning the check off, and offers to turn it back on for profiles that have it off.
 
-To get the fingerprint ahead of time (to give it to your users, or to put it in profiles you distribute):
+Obtain the server certificate over a trusted channel from its administrator. Compute the SHA-256 fingerprint locally and place the hexadecimal part in `cert_sha256`.
 
 ```sh
-resecon debug dump -server vpn.example.com:443 -insecure -duration 1s
+openssl x509 -in server.pem -noout -fingerprint -sha256
 ```
-
-Copy the value after `cert sha256=` into `cert_sha256`. The authentication error printed after that line is expected: the command does not send your credentials.
 
 ## Reaching the server through an HTTP proxy
 
@@ -269,6 +266,8 @@ The proxy credentials travel in clear to the proxy (Basic authentication), as wi
 
 ## Control socket
 
+For [company deployments](managed.md), set `managed = true` under `[api]` and specify a dedicated group. Managed mode enforces profile locking including profile order, administrator-only reload and shutdown, and additional certificate, credential and network checks.
+
 The app and the `resecon` command talk to the daemon through a Unix socket. You normally do not need these settings.
 
 ```toml
@@ -278,10 +277,12 @@ group = "admin"                    # group allowed to use the socket
 lock_profiles = false              # true: profiles change only in this file
 ```
 
-With `lock_profiles = true`, the daemon refuses every change to the profiles through the socket: adding, editing or deleting one, and trusting a new server certificate. The app and `resecon` can still connect, disconnect and reorder them. It is meant for a company that deploys the profiles: a program running under an account allowed to use the socket can then no longer add a profile that sends the computer's traffic or DNS to a server of its own. Edit the file as root and run `sudo resecon reload` to change a profile.
+On a personal installation, `lock_profiles = true` blocks adding, editing or deleting profiles and trusting certificates through the socket. Users can still connect, disconnect and reorder profiles. Managed mode also blocks reordering.
 
-As root, the daemon reads the file only if it, and every folder above it, belongs to root and only root can write them; otherwise it starts without profiles and logs why. `service install` checks the same before registering the system daemon. A config file readable by other users (after an edit with `sudo vim`, say) is made readable by its owner only when the daemon loads it.
+The system daemon requires a root-controlled file and parent directories. The installer checks the file and group before replacing the service. When it loads a file that other users can read, it restricts permissions to the owner.
 
-The `[api]` settings apply even when a profile has an error. If the file cannot be read at all, only root can use the socket until it is fixed (`sudo resecon reload`). On Linux, `sudo resecon reload` applies a new `group` and closes the connections opened before (the app reconnects if its user is still allowed); on macOS, run `sudo resecon service install` after changing it, which restarts the daemon.
+A service installed with `--managed` refuses to start with a missing, invalid or downgraded policy. A personal daemon can start without profiles after a profile error, retaining the file's `[api]` settings. When those settings cannot be read, it restricts access to root or refuses a mismatched launchd socket.
+
+A failed reload keeps the previous profiles. On Linux, `sudo resecon reload` applies a new group and closes old API connections. On macOS reinstall the service after changing the group. Use `sudo resecon service install --managed` for managed devices.
 
 See [Daemon](daemon.md) for the defaults and for permissions.

@@ -1,6 +1,7 @@
 /resecon
 /resecon-gui
 /dist/
+/out/
 *.pcap
 .DS_Store
 /bin/

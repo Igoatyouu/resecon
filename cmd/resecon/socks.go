@@ -1,3 +1,5 @@
+//go:build resecon_debug
+
 package main
 
 import (
@@ -6,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strings"
@@ -21,6 +24,11 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
+func debugListenAllowed(addr string) bool {
+	ap, err := netip.ParseAddrPort(addr)
+	return err == nil && ap.Addr().IsLoopback() && (ap.Port() == 0 || ap.Port() >= 1024)
+}
+
 // runSocks は SOCKS モードをフォアグラウンドで動かす (デーモン実装までの確認用)。
 func runSocks(args []string) error {
 	fs := flag.NewFlagSet("debug socks", flag.ExitOnError)
@@ -29,6 +37,15 @@ func runSocks(args []string) error {
 	var fwds multiFlag
 	fs.Var(&fwds, "forward", "port forward listen=target (repeatable)")
 	fs.Parse(args)
+	if *listen != "" && !debugListenAllowed(*listen) {
+		return fmt.Errorf("diagnostic listeners require a numeric loopback address and unprivileged port")
+	}
+	for _, f := range fwds {
+		addr, _, ok := strings.Cut(f, "=")
+		if !ok || !debugListenAllowed(addr) {
+			return fmt.Errorf("invalid diagnostic forward listener")
+		}
+	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

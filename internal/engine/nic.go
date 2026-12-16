@@ -113,6 +113,9 @@ func runNICMode(ctx context.Context, r *runner, sess *proto.Session) error {
 		return err
 	}
 	defer undo()
+	if p.Managed && len(applied.Existing) > 0 {
+		return fmt.Errorf("managed routes already exist outside this tunnel: %v", applied.Existing)
+	}
 
 	r.dialer.Store(&dialerBox{&net.Dialer{}})
 	defer r.dialer.Store(nil)
@@ -213,6 +216,20 @@ func addrString(a netip.Addr) string {
 // If the hub gave none (and nic.static sets none), they would go to the usual DNS servers, outside
 // the tunnel: the connection fails instead.
 func fullTunnelDNSProblem(p config.Profile, s nic.Settings) error {
+	if p.Managed && p.NIC.DNS {
+		if len(s.DNS) == 0 {
+			return errors.New("managed profile requires VPN DNS servers")
+		}
+		for _, ip := range s.DNS {
+			// A DHCP resolver outside the configured routes would send
+			// corporate names to the host's normal network in split mode.
+			throughVPN := s.DefaultGateway || s.Address.Contains(ip) ||
+				slices.ContainsFunc(s.Routes, func(route netip.Prefix) bool { return route.Contains(ip) })
+			if !ip.Is4() || reservedRange(netip.PrefixFrom(ip, 32)) != "" || !throughVPN || s.DefaultGateway && slices.Contains(s.Bypass, ip) {
+				return fmt.Errorf("managed DNS server %s requires a VPN route", ip)
+			}
+		}
+	}
 	if p.NIC.DefaultGateway && p.NIC.DNS && len(s.DNS) == 0 {
 		return errors.New("default_gateway with dns: the hub gave no DNS server, so DNS lookups would leave the VPN; set nic.static.dns, or turn dns off")
 	}
@@ -225,6 +242,7 @@ func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr, host hostNe
 		Gateway:        l.Router,
 		MTU:            l.MTU,
 		DefaultGateway: p.NIC.DefaultGateway,
+		RequireDNS:     p.Managed && p.NIC.DNS,
 		Bypass:         bypass,
 	}
 	for _, r := range p.NIC.Routes {
@@ -237,18 +255,12 @@ func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr, host hostNe
 			s.PushedRoutes = append(s.PushedRoutes, r)
 		}
 	}
-	switch {
-	case p.NIC.DNS:
+	if p.NIC.DNS {
 		s.DNS = l.DNS
 		s.DNSDomains = p.NIC.DNSDomains
-		if len(s.DNSDomains) == 0 {
+		if !p.Managed && len(s.DNSDomains) == 0 {
 			s.DNSDomains = pushedDomains(l)
 		}
-	case !p.NIC.DefaultGateway && len(l.DNS) > 0 && len(pushedDomains(l)) > 0:
-		// DHCP がドメインを配っているなら、そのドメインだけ VPN 側 DNS で引く。
-		// ドメインが無いときにすべての名前解決を奪うのは nic.dns を明示したときだけ
-		s.DNS = l.DNS
-		s.DNSDomains = pushedDomains(l)
 	}
 	return s
 }
@@ -257,6 +269,8 @@ func nicSettings(p config.Profile, l *l2.Lease, bypass []netip.Addr, host hostNe
 // be applied, or "" if it can be.
 func pushedRouteProblem(p config.Profile, dst netip.Prefix, bypass []netip.Addr, host hostNetworks) string {
 	switch {
+	case p.Managed:
+		return "managed profiles use only configured routes"
 	case dst.Bits() < minPushedRouteBits:
 		// 0.0.0.0/1 + 128.0.0.0/1 would let the hub, or any client on it answering DHCP, take all
 		// traffic although default_gateway is off
@@ -290,7 +304,7 @@ func checkLeaseSubnet(p config.Profile, subnet netip.Prefix, host hostNetworks) 
 		why = fmt.Sprintf("a subnet wider than /%d is refused", minPushedRouteBits)
 	case reservedRange(subnet) != "":
 		why = "a subnet " + reservedRange(subnet) + " is refused"
-	case !privateRoute(subnet) && !p.NIC.AcceptPublicRoutes && !p.NIC.DefaultGateway:
+	case !privateRoute(subnet) && !p.NIC.AcceptPublicRoutes && (!p.NIC.DefaultGateway || p.Managed):
 		why = "a public subnet: set nic.accept_public_routes = true to accept it"
 	default:
 		if t := host.takenBy(subnet); t != "" {
@@ -462,7 +476,7 @@ func privateRoute(dst netip.Prefix) bool {
 // pushedDomains returns the DNS domains from DHCP (options 15 / 119) that are plain DNS names.
 // They come from the hub and end up in a root scutil script, so a newline or space must never pass.
 // Public suffixes are refused too: the hub's DNS server would answer for every name under them
-// ("com", "co.uk", "github.io"), even when "Use the VPN's DNS" is off.
+// ("com", "co.uk", "github.io").
 func pushedDomains(l *l2.Lease) []string {
 	var out []string
 	for _, d := range l.Domains() {

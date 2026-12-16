@@ -58,10 +58,15 @@ func Install(o Options) (string, error) {
 func unitFile(o Options) string {
 	target := "multi-user.target"
 	hardening := ""
+	policy := ""
+	if o.Managed {
+		policy = " -managed"
+	}
 	if o.User {
 		target = "default.target"
 	} else {
-		hardening = fmt.Sprintf(`NoNewPrivileges=yes
+		hardening = fmt.Sprintf(`UMask=0077
+NoNewPrivileges=yes
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_CHOWN
 ProtectSystem=strict
 ReadWritePaths=%s /run
@@ -89,14 +94,14 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
-ExecStart=%s daemon -config %s
+ExecStart=%s daemon%s -config %s
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=3
 %s
 [Install]
 WantedBy=%s
-`, systemdQuote(o.Executable), systemdQuote(o.Config), hardening, target)
+`, systemdQuote(o.Executable), policy, systemdQuote(o.Config), hardening, target)
 }
 
 // systemdQuote quotes s for a unit file: a path with a space, a quote, a '%' (a specifier for

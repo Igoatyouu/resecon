@@ -1,6 +1,7 @@
 package secret
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -31,6 +32,21 @@ func TestHashAndVerify(t *testing.T) {
 	for _, bad := range []string{"", "pbkdf2-sha256$x$AAAA$AAAA", "md5$1$a$b", "pbkdf2-sha256$1000$" + strings.Repeat("A", 22) + "$short"} {
 		if Valid(bad) {
 			t.Errorf("Valid(%q) = true", bad)
+		}
+	}
+}
+
+func TestReadSecretFromPipe(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	w.WriteString("one\r\ntwo\n")
+	w.Close()
+	for _, want := range []string{"one", "two"} {
+		if got, err := ReadLine(r); err != nil || got != want {
+			t.Fatalf("line mismatch or read error: %v", err)
 		}
 	}
 }

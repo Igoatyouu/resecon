@@ -1,7 +1,7 @@
 name: Release
 
 # v* タグの push (または手動実行) で macOS (arm64) / Linux (amd64, arm64) の
-# バイナリを作り GitHub Release に公開する。macOS の zip には resecon.app も入る。
+# バイナリを作り GitHub Release の下書きにする。macOS の zip には resecon.app も入る。
 # -rc.N で終わるタグはプレリリース。
 on:
   push:
@@ -178,7 +178,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish release
+    name: Prepare draft
     needs: build
     runs-on: ubuntu-latest
     # Creates the release and uploads its assets. The Homebrew tap is pushed with its
@@ -243,75 +243,16 @@ jobs:
         shell: bash
         run: |
           cd dist
-          sha256sum *.zip > SHA256SUMS
+          LC_ALL=C sha256sum "resecon-$TAG-linux-amd64.zip" "resecon-$TAG-linux-arm64.zip" "resecon-$TAG-macos-arm64.zip" > SHA256SUMS
           cat SHA256SUMS
 
-      - name: Release flags
-        id: relflags
-        shell: bash
-        run: |
-          tag="$TAG"
-          if [[ "$tag" =~ -rc\.[0-9]+$ ]]; then
-            echo "prerelease=true"  >> "$GITHUB_OUTPUT"
-            echo "make_latest=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "make_latest=true"  >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          name: ${{ github.event.inputs.tag || github.ref_name }}
-          files: dist/*
-          body_path: notes.md
-          generate_release_notes: false
-          fail_on_unmatched_files: true
-          prerelease: ${{ steps.relflags.outputs.prerelease }}
-          make_latest: ${{ steps.relflags.outputs.make_latest }}
-
-      # Homebrew: write the cask and formula for this version to Igoatyouu/homebrew-tap.
-      # Needs the HOMEBREW_TAP_DEPLOY_KEY secret (a deploy key with write access on the tap).
-      # Pre-releases are not published there.
-      - name: Homebrew tap enabled?
-        id: tap
+      - name: Create unsigned draft only
         shell: bash
         env:
-          HAS_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
-          PRERELEASE: ${{ steps.relflags.outputs.prerelease }}
-        run: |
-          if [ "$PRERELEASE" = "true" ]; then
-            echo "::notice::pre-release: the Homebrew tap is not updated"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          elif [ "$HAS_KEY" != "true" ]; then
-            echo "::warning::HOMEBREW_TAP_DEPLOY_KEY is not set: the Homebrew tap is not updated"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        if: steps.tap.outputs.enabled == 'true'
-        with:
-          repository: Igoatyouu/homebrew-tap
-          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-          path: tap
-
-      - name: Update the Homebrew tap
-        if: steps.tap.outputs.enabled == 'true'
-        shell: bash
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="$TAG"
-          src/packaging/homebrew/generate.sh "$tag" dist tap
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/resecon.rb Formula/resecon.rb README.md
-          if git diff --cached --quiet; then
-            echo "tap already up to date"
-            exit 0
-          fi
-          git commit -m "resecon ${tag#v}"
-          git push
+          flags=()
+          if [[ "$TAG" == *-rc.* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --draft --title "$TAG" --notes-file notes.md "${flags[@]}" dist/SHA256SUMS dist/*.zip

@@ -77,7 +77,7 @@ func (g *gui) checkUpdate(manual bool) {
 			}
 			return
 		}
-		if update.SignatureRequired() && !rel.Signed() && update.Newer(rel.Version, version) {
+		if !rel.Signed() && update.Newer(rel.Version, version) {
 			// Not signed yet (it is signed after it is published): offer it once it is
 			log.Printf("update: resecon %s is not signed yet", rel.Version)
 			if manual {
@@ -116,7 +116,7 @@ func (g *gui) checkUpdate(manual bool) {
 // a checksum published by GitHub); otherwise the dialog links to the release page.
 func canInstall(rel *update.Release) bool {
 	return update.CanInstall && update.CurrentApp() != "" && rel.Asset != nil && rel.Asset.SHA256 != "" &&
-		(!update.SignatureRequired() || rel.Signed())
+		rel.Signed()
 }
 
 // showUpdate shows the available update in the connection manager. Never forced: Later and Skip
@@ -195,12 +195,9 @@ func (g *gui) installUpdate(rel *update.Release) {
 				return err
 			}
 			defer os.RemoveAll(dir)
-			asset := rel.Asset
-			if update.SignatureRequired() {
-				// Before anything from the download runs: the checksums must carry the release key
-				if asset, err = update.SignedAsset(context.Background(), rel, userAgent()); err != nil {
-					return err
-				}
+			asset, err := update.SignedAsset(context.Background(), rel, userAgent())
+			if err != nil {
+				return err
 			}
 			last := -1
 			zipPath, err := update.Download(context.Background(), asset, dir, userAgent(), func(done, total int64) {

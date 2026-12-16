@@ -60,7 +60,7 @@ On Linux, use Ctrl instead of Cmd.
 ## Creating and editing profiles
 
 1. Click **New**, or select a profile and click **Properties**.
-2. Fill in the server (`host:port`), the virtual hub, the user name and the password. Leave the password empty for anonymous authentication. Tick **RADIUS / NT domain authentication** for those accounts. Tick **Ask for the password at each connection (not saved)** to keep the password out of the config file: the app then asks for it each time you connect, and the profile cannot connect automatically. See [Saved passwords](configuration.md#saved-passwords).
+2. Fill in the server (`host:port`), virtual hub and user name. New profiles enable **Ask for the password at each connection (not saved)**. This disables automatic connection. Tick **RADIUS / NT domain authentication** for those accounts. For an anonymous profile on a personal installation, untick the prompt and leave the password empty. See [Saved passwords](configuration.md#saved-passwords).
 3. Choose the mode and the address source (**DHCP** or **Static**). Only the fields that apply are shown.
 4. Click **Save**. The daemon writes the [config file](configuration.md) and applies the change at once.
 

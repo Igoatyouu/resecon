@@ -29,6 +29,7 @@ type Settings struct {
 	MTU            int
 	Routes         []netip.Prefix // VPN 経由にする宛先
 	PushedRoutes   []l2.Route     // DHCP (option 121/249) で配られた経路。経路ごとのゲートウェイを使う
+	RequireDNS     bool           // Stop if even split DNS could not be installed.
 	DefaultGateway bool           // VPN をデフォルトゲートウェイにする
 	Bypass         []netip.Addr   // DefaultGateway 時に元の経路で送る宛先 (VPN サーバとプロキシ)
 	DNS            []netip.Addr   // 空なら DNS を設定しない
@@ -53,6 +54,9 @@ type Undo func()
 // servers. Otherwise only the lookups of the VPN's domains are concerned: they go to the usual DNS
 // servers, and the connection reports it as a warning.
 func dnsFailure(s Settings, err error) (warning string, fatal error) {
+	if s.RequireDNS {
+		return "", fmt.Errorf("required VPN DNS: %w", err)
+	}
 	if s.DefaultGateway {
 		return "", fmt.Errorf("dns: %w (default_gateway: the connection stops rather than leave DNS lookups outside the VPN)", err)
 	}

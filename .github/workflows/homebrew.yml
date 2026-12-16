@@ -1,0 +1,77 @@
+name: Homebrew
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event.release.prerelease == false
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: false
+      - name: Verify the signed archives before accessing the tap
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist \
+            -p SHA256SUMS -p SHA256SUMS.sig -p '*.zip'
+          go run ./packaging/release verify dist/SHA256SUMS \
+            "dist/resecon-$TAG-linux-amd64.zip" "dist/resecon-$TAG-linux-arm64.zip" \
+            "dist/resecon-$TAG-macos-arm64.zip"
+
+      # Homebrew: write the cask and formula for this version to Igoatyouu/homebrew-tap.
+      # Needs the HOMEBREW_TAP_DEPLOY_KEY secret (a deploy key with write access on the tap).
+      # Pre-releases are not published there.
+      - name: Homebrew tap enabled?
+        id: tap
+        shell: bash
+        env:
+          HAS_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::warning::HOMEBREW_TAP_DEPLOY_KEY is not set: the Homebrew tap is not updated"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.tap.outputs.enabled == 'true'
+        with:
+          repository: Igoatyouu/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Update the Homebrew tap
+        if: steps.tap.outputs.enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$TAG"
+          packaging/homebrew/generate.sh "$tag" dist tap
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/resecon.rb Formula/resecon.rb README.md
+          if git diff --cached --quiet; then
+            echo "tap already up to date"
+            exit 0
+          fi
+          git commit -m "resecon ${tag#v}"
+          git push

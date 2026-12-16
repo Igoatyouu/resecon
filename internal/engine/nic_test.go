@@ -25,7 +25,7 @@ func pushedLease() *l2.Lease {
 }
 
 func TestNICSettingsAppliesPushedConfig(t *testing.T) {
-	s := nicSettings(config.Profile{Mode: config.ModeNIC}, pushedLease(), nil, hostNetworks{})
+	s := nicSettings(config.Profile{Mode: config.ModeNIC, NIC: config.NIC{DNS: true}}, pushedLease(), nil, hostNetworks{})
 
 	wantRoutes := []l2.Route{{Dst: netip.MustParsePrefix("192.168.122.0/24"), Gateway: netip.MustParseAddr("192.168.101.1")}}
 	if !reflect.DeepEqual(s.PushedRoutes, wantRoutes) {
@@ -85,15 +85,14 @@ func TestNICSettingsDropsWidePushedRoutes(t *testing.T) {
 	}
 }
 
-// A domain pushed by the hub sends the lookups of every name under it to the hub's DNS server, even
-// when "Use the VPN's DNS" is off: a top-level domain such as "com" would take most of them.
+// When VPN DNS is enabled, reject public suffixes sent by DHCP.
 func TestNICSettingsRejectsPublicSuffixDomains(t *testing.T) {
 	l := pushedLease()
 	l.Domain = "com"
 	// Names that are not in the public DNS (corp, lan, internal, home.arpa) cannot take public
 	// names: hubs use them for split DNS
 	l.Search = []string{"co.uk", "github.io", "fr.", "io", "rd.example", "Corp.Example.COM", "corp", "lan", "internal", "home.arpa"}
-	s := nicSettings(config.Profile{Mode: config.ModeNIC}, l, nil, hostNetworks{})
+	s := nicSettings(config.Profile{Mode: config.ModeNIC, NIC: config.NIC{DNS: true}}, l, nil, hostNetworks{})
 	if want := []string{"rd.example", "Corp.Example.COM", "corp", "lan", "internal", "home.arpa"}; !reflect.DeepEqual(s.DNSDomains, want) {
 		t.Errorf("DNSDomains = %q, want %q", s.DNSDomains, want)
 	}
@@ -129,14 +128,10 @@ func TestNICSettingsRejectsUnsafePushedDomains(t *testing.T) {
 	l := pushedLease()
 	l.Domain = "evil.example\nset State:/Network/Global/Proxies"
 	l.Search = []string{"lab.example", "a b.example", `q"uote.example`}
-	for _, p := range []config.Profile{
-		{Mode: config.ModeNIC},
-		{Mode: config.ModeNIC, NIC: config.NIC{DNS: true}},
-	} {
-		s := nicSettings(p, l, nil, hostNetworks{})
-		if want := []string{"lab.example"}; !reflect.DeepEqual(s.DNSDomains, want) {
-			t.Errorf("dns=%v: DNSDomains = %q, want %q", p.NIC.DNS, s.DNSDomains, want)
-		}
+	p := config.Profile{Mode: config.ModeNIC, NIC: config.NIC{DNS: true}}
+	s := nicSettings(p, l, nil, hostNetworks{})
+	if want := []string{"lab.example"}; !reflect.DeepEqual(s.DNSDomains, want) {
+		t.Errorf("DNSDomains = %q, want %q", s.DNSDomains, want)
 	}
 }
 
@@ -258,5 +253,57 @@ func TestTunnelNetworks(t *testing.T) {
 	want := []string{"10.20.0.0/16", "10.30.0.0/16", "192.168.122.0/24"}
 	if !slices.Equal(got, want) {
 		t.Errorf("tunnelNetworks = %v, want %v", got, want)
+	}
+}
+
+func TestManagedNetworkPolicy(t *testing.T) {
+	p := config.Profile{Managed: true, Mode: config.ModeNIC}
+	l := pushedLease()
+	s := nicSettings(p, l, nil, hostNetworks{})
+	if len(s.DNS) != 0 || len(s.DNSDomains) != 0 || len(s.PushedRoutes) != 0 {
+		t.Errorf("unrequested DHCP changes: %+v", s)
+	}
+	p.NIC.DNS = true
+	p.NIC.DNSDomains = []string{"corp.example"}
+	p.NIC.Routes = []string{"10.79.0.0/16"}
+	s = nicSettings(p, l, nil, hostNetworks{})
+	if !slices.Equal(s.DNSDomains, p.NIC.DNSDomains) || len(s.DNS) != 1 || len(s.Routes) != 1 || len(s.PushedRoutes) != 0 {
+		t.Errorf("managed settings: %+v", s)
+	}
+	if err := fullTunnelDNSProblem(p, nic.Settings{}); err == nil {
+		t.Error("allowed missing split DNS")
+	}
+	p.NIC.DefaultGateway = true
+	p.NIC.DNSDomains = nil
+	if s := nicSettings(p, l, nil, hostNetworks{}); len(s.DNSDomains) != 0 {
+		t.Errorf("got DHCP search domains %v", s.DNSDomains)
+	}
+}
+
+func TestDisabledDNSIgnoresPushedDomains(t *testing.T) {
+	s := nicSettings(config.Profile{Mode: config.ModeNIC}, pushedLease(), nil, hostNetworks{})
+	if len(s.DNS) != 0 || len(s.DNSDomains) != 0 {
+		t.Fatal("disabled VPN DNS changed system resolver")
+	}
+}
+
+func TestManagedDNSNeedsTunnelRoute(t *testing.T) {
+	p := config.Profile{Mode: config.ModeNIC, Managed: true, NIC: config.NIC{DNS: true, DNSDomains: []string{"corp.example"}}}
+	s := nicSettings(p, pushedLease(), nil, hostNetworks{})
+	if err := fullTunnelDNSProblem(p, s); err != nil {
+		t.Fatal(err)
+	}
+	s.DNS = []netip.Addr{netip.MustParseAddr("10.55.1.1")}
+	if err := fullTunnelDNSProblem(p, s); err == nil {
+		t.Fatal("accepted off-tunnel DNS")
+	}
+	s.Routes = []netip.Prefix{netip.MustParsePrefix("10.55.0.0/16")}
+	if err := fullTunnelDNSProblem(p, s); err != nil {
+		t.Fatal(err)
+	}
+	s.DNS = []netip.Addr{netip.MustParseAddr("127.0.0.1")}
+	s.DefaultGateway = true
+	if err := fullTunnelDNSProblem(p, s); err == nil {
+		t.Fatal("accepted a loopback resolver")
 	}
 }

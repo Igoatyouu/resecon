@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -14,6 +12,7 @@ import (
 	"github.com/Igoatyouu/resecon/internal/config"
 	"github.com/Igoatyouu/resecon/internal/engine"
 	"github.com/Igoatyouu/resecon/internal/i18n"
+	"github.com/Igoatyouu/resecon/internal/secret"
 	"github.com/Igoatyouu/resecon/internal/transport"
 )
 
@@ -222,7 +221,10 @@ func runTrust(args []string) error {
 	// A saved password is not sent to a certificate it was not saved with: the daemon wants it
 	var password string
 	if s.PasswordSaved {
-		password, _ = readSecret(i18n.T("cli.passwordPrompt", name))
+		password, err = readSecret(i18n.T("cli.passwordPrompt", name))
+		if err != nil {
+			return err
+		}
 	}
 	tc, cancel2 := ctx()
 	defer cancel2()
@@ -237,21 +239,7 @@ func runTrust(args []string) error {
 // input when it is not a terminal.
 func readSecret(prompt string) (string, error) {
 	fmt.Fprint(os.Stderr, prompt)
-	hide := exec.Command("stty", "-echo")
-	hide.Stdin = os.Stdin
-	if hide.Run() == nil {
-		defer func() {
-			show := exec.Command("stty", "echo")
-			show.Stdin = os.Stdin
-			show.Run()
-			fmt.Fprintln(os.Stderr)
-		}()
-	}
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && line == "" {
-		return "", err
-	}
-	return strings.TrimRight(line, "\r\n"), nil
+	return secret.ReadLine(os.Stdin)
 }
 
 func runDisconnect(args []string) error {

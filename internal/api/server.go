@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/Igoatyouu/resecon/internal/config"
@@ -39,6 +40,9 @@ type Server struct {
 	// SocketGroupGen, if set, changes each time the group allowed to use the socket changes (see
 	// DropConnections).
 	SocketGroupGen func() uint64
+	Managed        func() bool  // only root may reload or shut down a managed system daemon
+	RootOnly       func() bool  // socket permissions could not be updated
+	policy         sync.RWMutex // serialize a reload with control requests, including SIGHUP
 
 	mu     sync.Mutex // guards srv, closed and conns: Close may run while Serve starts
 	srv    *http.Server
@@ -47,6 +51,71 @@ type Server struct {
 }
 
 type connKey struct{}
+type generationKey struct{}
+
+func peerIsRoot(c net.Conn) bool {
+	u, ok := c.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := u.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var root bool
+	err = raw.Control(func(fd uintptr) { root = rootUID(int(fd)) })
+	return err == nil && root
+}
+
+func rootRequest(r *http.Request) bool {
+	c, _ := r.Context().Value(connKey{}).(net.Conn)
+	return peerIsRoot(c)
+}
+
+func (s *Server) generation() uint64 {
+	if s.SocketGroupGen == nil {
+		return 0
+	}
+	return s.SocketGroupGen()
+}
+
+func (s *Server) authorized(r *http.Request) bool {
+	generation, _ := r.Context().Value(generationKey{}).(uint64)
+	return generation == s.generation() && (s.RootOnly == nil || !s.RootOnly() || rootRequest(r))
+}
+
+// A closed connection may already have a request waiting on the policy lock.
+// Reject it before it can touch the new configuration.
+func (s *Server) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/reload":
+			s.policy.Lock()
+			defer s.policy.Unlock()
+		case (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/v1/events":
+			// Streams stay open. Each snapshot checks the generation separately.
+		default:
+			s.policy.RLock()
+			defer s.policy.RUnlock()
+		}
+		if !s.authorized(r) {
+			writeJSON(w, http.StatusForbidden, errorBody{"socket access changed"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) ReloadFromSignal() error {
+	s.policy.Lock()
+	defer s.policy.Unlock()
+	gen := s.generation()
+	err := s.Reload()
+	if s.generation() != gen {
+		s.DropConnections(nil)
+	}
+	return err
+}
 
 // DropConnections closes the open connections but keep (nil: all of them), such as the event
 // stream of the app. The rights of a connection are checked when it is opened: when the group of
@@ -76,9 +145,8 @@ func (s *Server) trackConn(c net.Conn, st http.ConnState) {
 	}
 }
 
-// changing serves a request that may change the socket's group (a reload, or a change saved to the
-// config file, which is read again first). If it did, the other connections are dropped, and this
-// one is closed after the response.
+// A reload can change socket permissions. Close the other connections
+// immediately and the requesting connection after its response.
 func (s *Server) changing(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.SocketGroupGen == nil {
@@ -100,12 +168,26 @@ func Listen(path, group string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	// 前回の異常終了で残ったソケットを消す (使用中なら接続できるので消さない)
-	if c, err := net.Dial("unix", path); err == nil {
-		c.Close()
-		return nil, fmt.Errorf("another daemon is listening on %s", path)
+	// Only reclaim a stale Unix socket. A failed connection may also mean
+	// permission denied, a busy daemon, or an unrelated file at this path.
+	if fi, err := os.Lstat(path); err == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || fi.Mode().Type() != os.ModeSocket || int(st.Uid) != os.Geteuid() {
+			return nil, fmt.Errorf("refusing to replace %s", path)
+		}
+		c, err := net.DialTimeout("unix", path, time.Second)
+		if err == nil {
+			c.Close()
+			return nil, fmt.Errorf("another daemon is listening on %s", path)
+		}
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			return nil, err
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
-	os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		return nil, err
@@ -129,6 +211,10 @@ func SetSocketGroup(path, group string) error {
 	}
 	if group == "" || os.Geteuid() != 0 {
 		return chmodNoFollow(path, 0o600)
+	}
+	// Remove access before changing ownership. Failure leaves a private socket.
+	if err := chmodNoFollow(path, 0o600); err != nil {
+		return err
 	}
 	g, err := user.LookupGroup(group)
 	if err != nil {
@@ -155,11 +241,11 @@ func (s *Server) Serve(ln net.Listener) error {
 	mux.HandleFunc("POST /v1/shutdown", s.shutdown)
 	mux.HandleFunc("GET /v1/events", s.events)
 	mux.HandleFunc("GET /v1/config/profiles", s.listProfiles)
-	mux.HandleFunc("POST /v1/config/profiles", s.changing(s.putProfile))
-	mux.HandleFunc("PUT /v1/config/profiles/{name}", s.changing(s.putProfile))
-	mux.HandleFunc("DELETE /v1/config/profiles/{name}", s.changing(s.deleteProfile))
-	mux.HandleFunc("POST /v1/config/profiles/{name}/move", s.changing(s.moveProfile))
-	mux.HandleFunc("POST /v1/config/profiles/{name}/trust", s.changing(s.trustCert))
+	mux.HandleFunc("POST /v1/config/profiles", s.putProfile)
+	mux.HandleFunc("PUT /v1/config/profiles/{name}", s.putProfile)
+	mux.HandleFunc("DELETE /v1/config/profiles/{name}", s.deleteProfile)
+	mux.HandleFunc("POST /v1/config/profiles/{name}/move", s.moveProfile)
+	mux.HandleFunc("POST /v1/config/profiles/{name}/trust", s.trustCert)
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -167,11 +253,14 @@ func (s *Server) Serve(ln net.Listener) error {
 		return nil
 	}
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           s.guard(mux),
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		ConnState:         s.trackConn,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			ctx = context.WithValue(ctx, generationKey{}, s.generation())
 			return context.WithValue(ctx, connKey{}, c)
 		},
 	}
@@ -187,12 +276,13 @@ func (s *Server) Serve(ln net.Listener) error {
 // Close stops the server, including one whose Serve has not started yet.
 func (s *Server) Close() error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
-	if s.srv == nil {
+	srv := s.srv
+	s.mu.Unlock()
+	if srv == nil {
 		return nil
 	}
-	return s.srv.Close()
+	return srv.Close()
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -245,6 +335,10 @@ func (s *Server) disconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
+	if s.Managed != nil && s.Managed() && !rootRequest(r) {
+		writeJSON(w, http.StatusForbidden, errorBody{"managed service: administrator required"})
+		return
+	}
 	if err := s.Reload(); err != nil {
 		writeJSON(w, http.StatusBadRequest, errorBody{err.Error()})
 		return
@@ -253,6 +347,10 @@ func (s *Server) reload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) shutdown(w http.ResponseWriter, r *http.Request) {
+	if s.Managed != nil && s.Managed() && !rootRequest(r) {
+		writeJSON(w, http.StatusForbidden, errorBody{"managed service: administrator required"})
+		return
+	}
 	if s.Shutdown == nil {
 		writeJSON(w, http.StatusNotImplemented, errorBody{"shutdown is not supported"})
 		return
@@ -333,22 +431,27 @@ func (s *Server) trustCert(w http.ResponseWriter, r *http.Request) {
 
 // events は状態が変わるたびに全プロファイルの状態を SSE で送る。
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
+	ctrl := http.NewResponseController(w)
 	ch, unsub := s.Manager.Subscribe()
 	defer unsub()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	send := func() error {
+		s.policy.RLock()
+		if !s.authorized(r) {
+			s.policy.RUnlock()
+			return errors.New("socket access changed")
+		}
 		b, _ := json.Marshal(s.Manager.Status())
+		s.policy.RUnlock()
+		// Streams can be idle indefinitely. Bound each write separately.
+		if err := ctrl.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
+			return err
+		}
 		if _, err := fmt.Fprintf(w, "data: %s\n\n", b); err != nil {
 			return err
 		}
-		fl.Flush()
-		return nil
+		return ctrl.Flush()
 	}
 	if send() != nil {
 		return

@@ -69,7 +69,7 @@ func newProfileEditor(g *gui, orig *config.Profile) *profileEditor {
 	} else {
 		// New profiles check the server certificate. A self-signed one (usual with SoftEther) is
 		// shown at the first connection, and pinned once the user confirms its fingerprint
-		e.fill(config.Profile{Hub: "VPN", Mode: config.ModeNIC})
+		e.fill(config.Profile{Hub: "VPN", Mode: config.ModeNIC, AskPassword: true})
 	}
 	e.w.Resize(fyne.NewSize(620, 620))
 	return e

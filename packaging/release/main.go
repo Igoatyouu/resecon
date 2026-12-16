@@ -2,7 +2,7 @@
 //
 //	go run ./packaging/release keygen [keyfile]          create the key; prints the public key
 //	go run ./packaging/release sign [keyfile] SHA256SUMS  write SHA256SUMS.sig
-//	go run ./packaging/release verify SHA256SUMS          check SHA256SUMS.sig with the app's keys
+//	go run ./packaging/release verify SHA256SUMS [archives...]          check SHA256SUMS.sig with the app's keys
 //
 // The private key is encrypted with a passphrase (PBKDF2-SHA256 and AES-256-GCM) and must never
 // be copied to GitHub: signing proves a release comes from whoever holds it, even if the GitHub
@@ -11,7 +11,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
@@ -22,11 +21,12 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
+	"github.com/Igoatyouu/resecon/internal/secret"
 	"github.com/Igoatyouu/resecon/internal/update"
 )
 
@@ -46,7 +46,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: release keygen [keyfile] | sign [keyfile] SHA256SUMS | verify SHA256SUMS")
+		return errors.New("usage: release keygen [keyfile] | sign [keyfile] SHA256SUMS | verify SHA256SUMS [archives...]")
 	}
 	home, _ := os.UserHomeDir()
 	keyFile := filepath.Join(home, defaultKeyFile)
@@ -61,10 +61,10 @@ func run(args []string) error {
 			keyFile, rest = rest[0], rest[1:]
 		}
 		return sign(keyFile, rest[0])
-	case cmd == "verify" && len(rest) == 1:
-		return verify(rest[0])
+	case cmd == "verify" && len(rest) >= 1:
+		return verifyFiles(rest[0], update.PublicKeys(), rest[1:])
 	}
-	return errors.New("usage: release keygen [keyfile] | sign [keyfile] SHA256SUMS | verify SHA256SUMS")
+	return errors.New("usage: release keygen [keyfile] | sign [keyfile] SHA256SUMS | verify SHA256SUMS [archives...]")
 }
 
 func keygen(keyFile string) error {
@@ -92,7 +92,12 @@ func keygen(keyFile string) error {
 	if err := os.MkdirAll(filepath.Dir(keyFile), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(keyFile, file, 0o600); err != nil {
+	out, err := os.OpenFile(keyFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(file)
+	if err := errors.Join(err, out.Close()); err != nil {
 		return err
 	}
 	fmt.Printf("Wrote %s (keep a backup offline; never put it on GitHub).\n\n", keyFile)
@@ -129,7 +134,7 @@ func sign(keyFile, sumsPath string) error {
 	return nil
 }
 
-func verify(sumsPath string) error {
+func verifyFiles(sumsPath string, keys, archives []string) error {
 	sums, err := os.ReadFile(sumsPath)
 	if err != nil {
 		return err
@@ -138,14 +143,33 @@ func verify(sumsPath string) error {
 	if err != nil {
 		return err
 	}
-	keys := update.PublicKeys()
 	if len(keys) == 0 {
 		return errors.New("the app has no release key yet (internal/update/sign.go)")
 	}
 	if err := update.VerifySums(sums, sig, keys); err != nil {
 		return err
 	}
-	fmt.Println("signature OK")
+	for _, archive := range archives {
+		name := filepath.Base(archive)
+		want, ok := update.SumFor(sums, name)
+		if !ok {
+			return fmt.Errorf("%s missing or ambiguous in signed checksums", name)
+		}
+		file, err := os.Open(archive)
+		if err != nil {
+			return err
+		}
+		hash := sha256.New()
+		_, err = io.Copy(hash, file)
+		file.Close()
+		if err != nil {
+			return err
+		}
+		if fmt.Sprintf("%x", hash.Sum(nil)) != want {
+			return fmt.Errorf("checksum mismatch for %s", name)
+		}
+	}
+	fmt.Printf("signature OK, %d archive(s) verified\n", len(archives))
 	return nil
 }
 
@@ -229,19 +253,5 @@ func keyCipher(passphrase string, salt []byte) (cipher.AEAD, error) {
 // it is not a terminal).
 func readPassphrase(prompt string) (string, error) {
 	fmt.Fprint(os.Stderr, prompt)
-	hide := exec.Command("stty", "-echo")
-	hide.Stdin = os.Stdin
-	if hide.Run() == nil {
-		defer func() {
-			show := exec.Command("stty", "echo")
-			show.Stdin = os.Stdin
-			show.Run()
-			fmt.Fprintln(os.Stderr)
-		}()
-	}
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && line == "" {
-		return "", err
-	}
-	return strings.TrimRight(line, "\r\n"), nil
+	return secret.ReadLine(os.Stdin)
 }

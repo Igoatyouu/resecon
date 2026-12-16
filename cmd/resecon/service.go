@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 
 	"github.com/Igoatyouu/resecon/internal/config"
@@ -14,12 +15,16 @@ import (
 
 func runService(args []string) error {
 	if len(args) < 1 || (args[0] != "install" && args[0] != "uninstall") {
-		return errors.New("usage: resecon service install|uninstall [--user] [-config path]")
+		return errors.New("usage: resecon service install|uninstall [--user | --managed] [-config path]")
 	}
 	fs := flag.NewFlagSet("service "+args[0], flag.ExitOnError)
+	managed := fs.Bool("managed", false, "install only with an existing managed configuration")
 	user := fs.Bool("user", false, "register for the current user (SOCKS mode only, no root)")
 	cfgPath := fs.String("config", config.DefaultPath(), "config file passed to the daemon")
 	fs.Parse(args[1:])
+	if fs.NArg() != 0 || *managed && (*user || args[0] != "install") {
+		return errors.New("usage: resecon service install [--user | --managed] [-config path] or service uninstall [--user]")
+	}
 
 	exe, err := service.Executable()
 	if err != nil {
@@ -46,22 +51,8 @@ func runService(args []string) error {
 		return nil
 	}
 
-	// The system daemon runs as root: run a root-owned copy, never a file the user can replace
-	if !*user {
-		if os.Geteuid() != 0 {
-			return errors.New("system service requires root (use sudo, or --user for a SOCKS-only user service)")
-		}
-		if o.Executable, err = service.InstallBinary(exe); err != nil {
-			return fmt.Errorf("copy the daemon binary: %w", err)
-		}
-		fmt.Println(i18n.T("cli.installed", o.Executable))
-	}
-
-	// Take over from secon (the project resecon was forked from): stop its daemon and reuse its profiles
-	if path, err := service.RemoveLegacy(*user); err != nil {
-		return fmt.Errorf("remove the secon service: %w", err)
-	} else if path != "" {
-		fmt.Println(i18n.T("cli.removed", path))
+	if !*user && os.Geteuid() != 0 {
+		return errors.New("system service requires root (use sudo, or --user for a SOCKS-only user service)")
 	}
 	if !*user {
 		// The root daemon reads and rewrites this file: a user who could change it, or the folder
@@ -73,7 +64,7 @@ func runService(args []string) error {
 			return fmt.Errorf("config file %s: %w", cfg, err)
 		}
 	}
-	if _, err := os.Stat(cfg); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(cfg); !*managed && errors.Is(err, os.ErrNotExist) {
 		if err := os.MkdirAll(filepath.Dir(cfg), 0o755); err != nil {
 			return err
 		}
@@ -95,17 +86,26 @@ func runService(args []string) error {
 			fmt.Println(i18n.T("cli.createdConfig", cfg))
 		}
 	}
+	// Validate access controls before replacing a binary or stopping a service.
+	a, err := servicePolicy(cfg, *user, *managed)
+	if err != nil {
+		return fmt.Errorf("config file %s: %w", cfg, err)
+	}
+
+	o.Group, o.Managed = a.Group, a.Managed
+	// The system daemon runs as root: run a root-owned copy, never a file the user can replace
 	if !*user {
-		// The socket gets the group of the file even when a profile has an error. A file that cannot
-		// be read stops here: the default group could be wider than the one it names
-		if _, err := config.Load(cfg); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: %v (the daemon starts without profiles until it is fixed)\n", err)
+		if o.Executable, err = service.InstallBinary(exe); err != nil {
+			return fmt.Errorf("copy the daemon binary: %w", err)
 		}
-		a, err := config.LoadAPI(cfg)
-		if err != nil {
-			return fmt.Errorf("config file %s: %w (fix it, then run this again)", cfg, err)
-		}
-		o.Group = a.Group
+		fmt.Println(i18n.T("cli.installed", o.Executable))
+	}
+
+	// Take over from secon (the project resecon was forked from): stop its daemon and reuse its profiles
+	if path, err := service.RemoveLegacy(*user); err != nil {
+		return fmt.Errorf("remove the secon service: %w", err)
+	} else if path != "" {
+		fmt.Println(i18n.T("cli.removed", path))
 	}
 	path, err := service.Install(o)
 	if err != nil {
@@ -113,4 +113,26 @@ func runService(args []string) error {
 	}
 	fmt.Println(i18n.T("cli.installed", path))
 	return nil
+}
+
+func servicePolicy(path string, userService, requireManaged bool) (*config.API, error) {
+	c, err := loadConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	if requireManaged && !c.API.Managed {
+		return nil, errors.New("expected api.managed = true")
+	}
+	if userService {
+		if c.API.Managed {
+			return nil, errors.New("managed mode requires the system daemon")
+		}
+		return &config.API{}, nil
+	}
+	if group := c.API.Group; group != "" {
+		if _, err := user.LookupGroup(group); err != nil {
+			return nil, fmt.Errorf("api group: %w", err)
+		}
+	}
+	return &c.API, nil
 }

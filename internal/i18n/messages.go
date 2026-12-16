@@ -81,11 +81,10 @@ commands:
   reload                 make the daemon re-read the config file
   route <host>           show which profile reaches a host
   ssh-config [--print]   write the SSH config that gives each profile its own known_hosts file
-  service install|uninstall [--user]
+  service install [--user | --managed] / uninstall [--user]
                          register / remove the daemon (launchd / systemd)
   daemon [flags]         run the daemon (normally started by launchd / systemd)
   version                show the version
-  debug dump|socks       connect without the daemon (for troubleshooting)
 `,
 	"cli.noProfiles":            "no profiles",
 	"cli.routeFound":            "%s goes through %s (%s); SSH checks its key in ~/.ssh/resecon/known_hosts_%s",
@@ -129,13 +128,12 @@ commands:
 # server = "vpn.example.com:443"
 # hub = "VPN"
 # user = "alice"
-# password = "secret"         # replaced by password_hash when the daemon loads the file
-# ask_password = false        # true: not saved, asked at each connection
+# ask_password = true         # true: not saved, asked at each connection
 # auth = ""                   # "radius": needs a pinned certificate (cert_sha256)
 # mode = "nic"                # "nic" (virtual NIC, needs root) or "socks"
-# auto_connect = true
+# auto_connect = false
 # cert_sha256 = ""            # SHA-256 of the server certificate (pin a self-signed cert)
-# proxy = ""                  # http://user:pass@proxy:8080
+# proxy = ""                  # http://proxy:8080
 # static = { address = "10.0.0.50/24", gateway = "10.0.0.1", dns = ["10.0.0.1"] }  # omit to use DHCP
 # nic = { routes = ["10.0.0.0/8"], default_gateway = false, dns = true }
 # socks = { listen = "127.0.0.1:1080" }

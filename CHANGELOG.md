@@ -2,6 +2,16 @@
 
 All notable changes to resecon are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.6.2] - 2026-12-16
+
+### Security
+
+- Add [managed system services](https://github.com/Igoatyouu/resecon/blob/v0.6.2/docs/managed.md) with locked profiles, mandatory certificate pins and password prompts, restricted local listeners, and explicit network policy.
+- Validate service settings before replacement, tighten socket access on failed group changes and revoke old control connections.
+- **Migration** — Enable `nic.dns` explicitly and set `dns_domains` if internal names relied on DHCP split DNS. New GUI profiles prompt for the VPN password.
+- Exclude diagnostics from production builds, protect terminal input and require pinned certificates for diagnostic RADIUS authentication.
+- Require signed updates, bound zip extraction and verify release archives before publication and Homebrew updates. Preserve macOS quarantine.
+
 ## [0.6.1] - 2026-12-15
 
 ### Security
@@ -131,6 +141,7 @@ First release of resecon, the fork of [secon](https://github.com/mikuta0407/seco
 - Routes pushed by DHCP wider than `/8` are ignored, so a hub, or another client on it answering DHCP, cannot capture all traffic.
 - Updated `golang.org/x/image` and `golang.org/x/net` to fix known vulnerabilities.
 
+[0.6.2]: https://github.com/Igoatyouu/resecon/releases/tag/v0.6.2
 [0.6.1]: https://github.com/Igoatyouu/resecon/releases/tag/v0.6.1
 [0.6.0]: https://github.com/Igoatyouu/resecon/releases/tag/v0.6.0
 [0.5.5]: https://github.com/Igoatyouu/resecon/releases/tag/v0.5.5

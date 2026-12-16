@@ -1,0 +1,20 @@
+# Deploy with the hardened binary and 'sudo resecon service install --managed'.
+# Replace all site-specific values. The placeholder pin deliberately fails validation.
+[api]
+managed = true
+lock_profiles = true
+group = "resecon-vpn"
+
+[[profile]]
+name = "office"
+server = "vpn.corp.example:443"
+hub = "VPN"
+user = "alice"
+ask_password = true
+cert_sha256 = "REPLACE_WITH_VERIFIED_SHA256"
+mode = "nic"
+
+[profile.nic]
+routes = ["10.20.0.0/16"]
+dns = true
+dns_domains = ["corp.example"]

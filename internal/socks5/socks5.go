@@ -177,7 +177,7 @@ func (s *Server) authUserPass(r *bufio.Reader, w io.Writer) error {
 	}
 	// Both checked, so that the time taken does not tell whether the user name was right
 	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(s.Username)) == 1
-	passOK := s.CheckPassword != nil && s.CheckPassword(pass)
+	passOK := pass != "" && s.CheckPassword != nil && s.CheckPassword(pass)
 	ok := userOK && passOK
 	if !ok {
 		w.Write([]byte{0x01, 0x01})

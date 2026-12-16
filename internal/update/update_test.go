@@ -211,3 +211,12 @@ func TestUpdatesCanBeTurnedOff(t *testing.T) {
 		t.Error("Latest checked with no repository")
 	}
 }
+
+func TestExtractAppRejectsNonCanonicalPath(t *testing.T) {
+	for _, name := range []string{"resecon.app/../other", "resecon.app/Contents/../extra", "resecon.app//extra"} {
+		z := writeZip(t, map[string]string{"resecon.app/Contents/Info.plist": "plist", name: "bad"})
+		if _, err := ExtractApp(z, t.TempDir()); err == nil {
+			t.Errorf("accepted %q", name)
+		}
+	}
+}

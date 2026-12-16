@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -288,7 +289,7 @@ func (r *runner) listen() ([]net.Listener, error) {
 	var socksAddr string
 	var fwds []string
 	if p.Mode == config.ModeSocks && p.Socks.Listen != "" {
-		ln, err := net.Listen("tcp", p.Socks.Listen)
+		ln, err := listenTCP(p.Socks.Listen)
 		if err != nil {
 			return fail(fmt.Errorf("socks5 listen: %w", err))
 		}
@@ -298,7 +299,7 @@ func (r *runner) listen() ([]net.Listener, error) {
 		go srv.Serve(ln)
 	}
 	for _, f := range p.Forwards {
-		ln, err := net.Listen("tcp", f.Listen)
+		ln, err := listenTCP(f.Listen)
 		if err != nil {
 			return fail(fmt.Errorf("forward listen: %w", err))
 		}
@@ -395,4 +396,13 @@ func socksPasswordCheck(s config.Socks) func(string) bool {
 	}
 	want := []byte(s.Password)
 	return func(pass string) bool { return subtle.ConstantTimeCompare([]byte(pass), want) == 1 }
+}
+
+// localhost is allowed as a local-only address. Avoid resolving it to any
+// non-loopback interface through DNS or a host file.
+func listenTCP(addr string) (net.Listener, error) {
+	if host, port, err := net.SplitHostPort(addr); err == nil && strings.EqualFold(host, "localhost") {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	return net.Listen("tcp", addr)
 }
